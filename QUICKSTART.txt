@@ -1,0 +1,66 @@
+RFID SPOOL MANAGER FOR BAMBU   /   0.1.0 beta 8
+Windows 11 x64   |   Portable application
+Copyright (C) 2026 AI Infused Anarchy. GPL-3.0-only. No warranty.
+See LICENSE and the included source ZIP. Read CODE_SIGNING.md and PRIVACY.md.
+
+GET STARTED
+1. Extract the ZIP to a folder you control. Run RFIDSpoolManagerForBambu.exe.
+   No installer or administrator access is needed. The app uses Windows
+   .NET Framework 4.8 or later with WPF. It is unsigned. If Windows blocks
+   it, stop and keep your security protections enabled.
+2. Start with the sample catalog or choose Sync GitHub. Initial sync may
+   take several minutes. It retrieves the pinned public catalog and spool
+   details on demand. Cached profiles are available offline.
+3. For hardware, install a trusted copy of the matching Iceman client
+   separately. Keep its full client folder, including libs. Select Reader
+   setup, choose proxmark3.exe, then Connect reader. No fixed COM number
+   is needed. The catalog works without the reader.
+
+HARDWARE REQUIREMENTS
+Tested on one Proxmark3 Easy V5.0, PM3 GENERIC, AT91SAM7S512 Rev B.
+The app checks the exact Windows client binary and matching device build.
+Other client versions, builds or firmware may be refused.
+Iceman v4.21611-636-gda509461b-suspect
+Client executable SHA-256
+4F76BE1B17DE9CE4DD7EA350C1D130055BFF3D479DCA595FC3B412B25D1E51A4
+The hash identifies the tested file. It cannot establish trust in the
+distribution or its DLLs. No firmware or updater is included.
+
+PERSONAL SPOOL TAGS ONLY
+Read Tag opens a review before you save. Import backup is session-only.
+Write Tag is for your own expendable Gen 2 CUID tags. Remove original
+tags before inspection. Confirm the physical chip and selected profile.
+Do not move it or unplug the reader during the operation. If verification
+fails, isolate the tag and preserve the recovery folder. No automatic
+rollback is provided. Reuse may require prior verified history on this PC.
+A saved local record supports offline writing. A GitHub source requires
+network access to validate the selected record. A successful readback
+does not validate print settings or compatibility with actual filament.
+
+DATA AND PRIVACY
+The executable can be moved. Data stays with the Windows user in
+%LOCALAPPDATA%\BambuSpoolManager
+Saved spool backups and recovery bundles use Windows account encryption.
+Favorites, IDs, public metadata and reader location are local files.
+Temporary files during operations can contain sensitive data. Do not
+share your data or temporary folders. Keep the Recovery folder intact.
+Removing the executable does not erase user data.
+
+CREDITS
+The public catalog is retrieved separately from
+https://github.com/queengooborg/Bambu-Lab-RFID-Library
+Pinned revision d27781108dc077a0a47cf633babe89f0593a027c
+Selected printer preset values are based on Bambu Studio revision
+e80c5de18619d4a242c687fe2684c53fe4501ed9.
+This independent beta does not include Iceman, firmware or scan archives.
+
+
+Reset Tag (beta 8)
+
+Use Write Tag directly to change profiles. To clear an eligible programmed Gen 2 CUID instead, remove genuine spools, place only the expendable CUID on the reader, select Reset Tag, and review the physical target before confirming. Reset clears spool data and restores default sector settings. It preserves the current UID and manufacturer block. It cannot recover the original factory UID.
+
+An existing library entry protects your saved file. It does not prove the tag is rewritable. If the reader cannot identify Gen 2 capability, a matching verified app write is required. Older manually programmed tags may be ineligible. A local encrypted recovery copy is made before changes. Keep the tag still through verification. If interrupted, preserve the recovery files and do not assume the chip is blank. Reset has been tested with simulated tags only.
+Read Tag also checks for blank Gen 2 CUIDs if the spool read fails. Keep the tag in place through the additional check. A verified blank needs no reset. An incomplete read alone cannot establish blank status.
+
+Optional support
+Buy Me a Coffee opens https://buymeacoffee.com/ai_infused_anarchy in your default browser only when clicked. The page requires internet access. No contribution is required to use the app.

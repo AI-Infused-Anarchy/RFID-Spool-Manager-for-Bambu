@@ -1,0 +1,51 @@
+﻿<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="RFID Spool Manager for Bambu" Width="1140" Height="805" MinWidth="990" MinHeight="560" WindowStartupLocation="CenterScreen" Background="#F3F6F5" Foreground="#18342F" FontSize="14" FontFamily="Segoe UI">
+<Window.Resources>
+<Style TargetType="Button"><Setter Property="Padding" Value="17,10"/><Setter Property="Margin" Value="10,0,0,0"/><Setter Property="Background" Value="White"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Cursor" Value="Hand"/></Style>
+<Style TargetType="ComboBox"><Setter Property="Padding" Value="10,8"/><Setter Property="Margin" Value="10,0,0,0"/></Style>
+</Window.Resources>
+<DockPanel>
+<Border DockPanel.Dock="Top" Background="#113A34" Padding="32,20">
+<DockPanel><Button DockPanel.Dock="Right" Name="WriteTag" Padding="14,7" Background="#FFE6B8" Foreground="#533609" FontWeight="SemiBold" ToolTip="Review the selected spool profile and inspect an expendable Gen 2 CUID before writing">Write Tag</Button><Button DockPanel.Dock="Right" Name="ReadTag" Padding="16,7" Background="#73E9B6" Foreground="#103B33" FontWeight="SemiBold" ToolTip="Read one Bambu spool and review before saving">Read Tag</Button><Button DockPanel.Dock="Right" Name="ConnectReader" Background="#DBFAEA" Foreground="#113A34" Padding="14,6" ToolTip="Read hardware version and release the USB port. No tag scan.">Connect reader</Button><TextBlock Name="ReaderState" DockPanel.Dock="Right" Foreground="#91EDC2" VerticalAlignment="Center" Text="Reader unchecked"/>
+<Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left"><StackPanel Orientation="Horizontal"><Grid Width="30" Height="30"><Ellipse Stroke="#6AE5AD" StrokeThickness="4"/><Ellipse Stroke="#6AE5AD" StrokeThickness="3" Margin="7"/></Grid><TextBlock Foreground="White" FontSize="20" FontWeight="SemiBold" Margin="14,0" Text="RFID Spool Manager for Bambu"/></StackPanel></Viewbox></DockPanel></Border>
+<DockPanel Margin="32,24">
+<DockPanel DockPanel.Dock="Top"><Button Name="Sync" DockPanel.Dock="Right" Background="#086B51" Foreground="White" ToolTip="Read missing public scans for dates (JSON or 1 KB binary when JSON is absent). The first full sync can take several minutes.">Sync GitHub</Button><CheckBox Name="LocalOnly" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="14,0,2,0" Content="Local library"/><Button Name="Import" DockPanel.Dock="Right">Import backup</Button><TextBlock FontSize="28" FontWeight="SemiBold">Filament catalog</TextBlock></DockPanel>
+<TextBlock DockPanel.Dock="Top" Name="Status" Margin="0,8,0,20" Foreground="#45635C" TextWrapping="Wrap"/>
+<DockPanel DockPanel.Dock="Top" Margin="0,0,0,18">
+<CheckBox Name="OnlyStars" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="16,0,0,0">★ Favorites</CheckBox><ComboBox DockPanel.Dock="Right" Name="Colors" Width="180" AutomationProperties.Name="Color"/>
+<ComboBox DockPanel.Dock="Right" Name="Materials" Width="175" AutomationProperties.Name="Material"/>
+<Grid><TextBox Name="Query" Padding="12,8" BorderBrush="#B9CEC7" AutomationProperties.Name="Search catalog"/><TextBlock Name="Hint" IsHitTestVisible="False" Margin="13,9" Foreground="#59736C">Search color, material, profile or UID</TextBlock></Grid></DockPanel>
+<DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0"><Button DockPanel.Dock="Right" Name="ResetTag" Padding="12,6" Foreground="#97432C" ToolTip="Inspect an expendable Gen 2 CUID before clearing spool data">Reset Tag</Button><Button DockPanel.Dock="Right" Name="SetupReader" Padding="12,6" ToolTip="Choose a trusted local proxmark3.exe for this Windows account">Reader setup</Button><Button DockPanel.Dock="Right" Name="History" Padding="12,6">Programming history</Button><Button DockPanel.Dock="Right" Name="AboutApp" Padding="10,6">About</Button>
+<Button DockPanel.Dock="Right" Name="Coffee" Padding="12,6" Background="#FFDD58" Foreground="#342708" FontWeight="SemiBold" ToolTip="Support continued development. Opens Buy Me a Coffee in your browser." AutomationProperties.Name="Buy Me a Coffee">☕  Buy Me a Coffee</Button>
+<TextBlock VerticalAlignment="Center" Name="Count" TextTrimming="CharacterEllipsis"/></DockPanel>
+<Border DockPanel.Dock="Right" Width="386" Margin="18,0,0,0" Background="White" CornerRadius="12" Padding="18">
+<ScrollViewer VerticalScrollBarVisibility="Auto">
+<StackPanel Name="Details">
+<DockPanel><Border DockPanel.Dock="Left" Width="46" Height="46" CornerRadius="23" Background="{Binding Paint}" Margin="0,0,12,0"><Ellipse Fill="White" Width="16" Height="16"/></Border>
+<StackPanel><TextBlock Text="{Binding Color}" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap"/><TextBlock Text="{Binding Material}"/></StackPanel></DockPanel>
+<TextBlock Text="{Binding CatalogCode}" Margin="0,12,0,0" TextWrapping="Wrap" Foreground="#45635C"/>
+<TextBlock Name="Latest" Foreground="#086B51" FontWeight="SemiBold" Margin="0,6,0,0" ToolTip="Based on the recorded production timestamp. Does not establish a formulation change."/><TextBlock Text="{Binding Preview}" Margin="0,8,0,0" LineHeight="20" TextWrapping="Wrap"/><StackPanel Name="TagExtras">
+<Border Background="#F5F7FA" CornerRadius="8" Padding="12,9" Margin="0,10,0,0">
+<StackPanel><TextBlock Foreground="#38546B" FontWeight="SemiBold" Text="Filament and spool"/>
+<TextBlock Text="{Binding Specs}" Margin="0,4,0,0" LineHeight="20" TextWrapping="Wrap"/></StackPanel></Border>
+<Expander Header="Technical tag fields" Margin="0,10,0,0" Name="TechnicalPanel">
+<StackPanel Margin="4,6"><TextBlock Text="{Binding Technical}" TextWrapping="Wrap" LineHeight="21"/>
+<TextBlock FontSize="12" Foreground="#526661" Margin="0,6,0,0" TextWrapping="Wrap">Raw codes have no confirmed interpretation. Check nozzle compatibility with the filament maker. Signature unverified.</TextBlock></StackPanel></Expander>
+</StackPanel>
+<Button Name="FavoriteProfile" Margin="0,12,0,0" Background="#E5F5EF" Foreground="#085A45">☆ Favorite profile</Button><Border Background="#F0F6F4" Padding="12" CornerRadius="8" Margin="0,12,0,0">
+<StackPanel><TextBlock Foreground="#17614D" FontWeight="SemiBold">Bambu Lab   /   X1 Carbon</TextBlock>
+<TextBlock FontSize="12" Foreground="#526661" Margin="0,4,0,6">Studio preset   ·   First layer → other layers</TextBlock>
+<TextBlock Text="{Binding Settings}" TextWrapping="Wrap" LineHeight="21"/>
+<TextBlock FontSize="12" Margin="0,6,0,0" Foreground="#526661" TextWrapping="Wrap">Material defaults only. Actual spool manufacturer and custom slicer changes are unknown.</TextBlock></StackPanel></Border>
+<Expander Name="Advanced" Header="Individual scans · newest first" Margin="0,18,0,0"><StackPanel><TextBlock Margin="0,14,0,5" FontWeight="SemiBold" Foreground="#547068" Name="ScanLabel"/>
+<ComboBox Name="Scans" DisplayMemberPath="Picker" AutomationProperties.Name="Choose scan" Margin="0"/>
+<DockPanel Margin="0,8,0,8"><Button Name="Favorite" DockPanel.Dock="Left" Margin="0" Padding="10,7" Background="#E5F5EF" Foreground="#085A45">☆ Favorite</Button>
+<Button Name="LoadScan" Background="#EEF3F4" Padding="8,7" ToolTip="Fetch only this public UID’s JSON from GitHub. Display details are cached locally.">Load tag details</Button></DockPanel>
+<TextBlock Name="Metadata" TextWrapping="Wrap" LineHeight="21"/>
+</StackPanel></Expander></StackPanel></ScrollViewer></Border><ListBox Name="Rows" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Background="White">
+<ListBox.ItemTemplate><DataTemplate><Grid Margin="13,11"><Grid.ColumnDefinitions><ColumnDefinition Width="50"/><ColumnDefinition/><ColumnDefinition Width="110"/></Grid.ColumnDefinitions>
+<Border Width="38" Height="38" CornerRadius="10" Background="{Binding Paint}" BorderBrush="#17000000" BorderThickness="1" HorizontalAlignment="Left"/>
+<StackPanel Grid.Column="1"><TextBlock Text="{Binding Color}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding Material}" Foreground="#516761"/></StackPanel>
+<StackPanel Grid.Column="2"><TextBlock Text="{Binding Label}" FontFamily="Consolas"/><TextBlock Text="{Binding Origin}" Foreground="#376657"/></StackPanel>
+</Grid></DataTemplate></ListBox.ItemTemplate></ListBox>
+</DockPanel></DockPanel></Window>
+

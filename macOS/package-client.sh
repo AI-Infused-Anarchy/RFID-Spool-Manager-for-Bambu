@@ -23,7 +23,7 @@ cp BUNDLED.md "$pkg/README.md"
 cp ../LICENSE "$pkg/"
 ditto "$app" "$pkg/$(basename "$app")"
 if find "$pkg" -type l | grep .; then exit 1; fi
-zipfile="$PWD/../out/bundled/RFID-Spool-Manager-macOS-preview.3-$cpu.zip"
+zipfile="$PWD/../out/bundled/RFID-Spool-Manager-macOS-preview.4-$cpu.zip"
 ditto -c -k --norsrc "$pkg" "$zipfile"
 ditto -x -k "$zipfile" "$work/unpacked"
 codesign --verify --strict --deep "$work/unpacked/$(basename "$app")"

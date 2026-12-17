@@ -71,7 +71,7 @@ struct LibraryView:View {
                 Image(systemName:"circle.hexagongrid.fill").font(.largeTitle).foregroundStyle(.mint)
                 VStack(alignment:.leading){
                     Text("RFID Spool Manager for Bambu").font(.title3.bold())
-                    Text("AI Infused Anarchy    /    Mac preview 3").font(.caption).foregroundStyle(.mint)
+                    Text("AI Infused Anarchy    /    Mac preview 4").font(.caption).foregroundStyle(.mint)
                 }
                 Spacer()
                 #if LOCAL_CLIENT

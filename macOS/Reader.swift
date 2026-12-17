@@ -3,6 +3,36 @@ import Foundation
 import Darwin
 
 private let rejected = "Incomplete reader response. Keep exactly one supported tag on the reader."
+private let unstable = "Unstable tag communication. Keep one tag flat and still, then retry."
+private let absent = "No tag detected. Center one tag on the reader and retry."
+private let unsupported = "Unsupported tag. Use a Bambu spool or a blank Gen 2 CUID."
+func scanIdentity(_ text:String, exit:Int32 = 0, initial:Bool = true) throws -> String {
+    let ids = groups(#"(?im)\bUID[ \t]*:[ \t]*([^\r\n]*)"#,text)
+    let types = groups(#"(?im)\bSAK[ \t]*:[ \t]*([^\r\n]*)"#,text)
+    let missing = text.matches(#"(?i)\bno (?:tag|card|ISO14443-A card)\b"#)
+    if text.matches(#"(?i)\b(timeout|timed out|multiple tags|collision)\b"#) {throw Problem(unstable)}
+    if missing || (exit == -10 || exit == 246) && ids.isEmpty && types.isEmpty {
+        throw Problem(initial && ids.isEmpty && types.isEmpty ? absent : unstable)
+    }
+    if exit != 0 {throw Problem("Tag identification failed (Iceman exit \(exit)). Check the reader connection.")}
+    guard ids.count==1, types.count==1 else {throw Problem(unstable)}
+    let id = ids[0].replacingOccurrences(of:#"[ \t]+\([^()]*\)[ \t]*$"#,with:"",options:.regularExpression).filter{!$0.isWhitespace}
+    if id.matches(#"(?i)^(?:[a-f0-9]{14}|[a-f0-9]{20})$"#) {throw Problem(unsupported)}
+    guard ids[0].matches(#"(?i)^[0-9a-f]{2}(?:[ \t]*[0-9a-f]{2}){3}\b"#),id.matches(#"(?i)^[a-f0-9]{8}$"#),types[0].matches(#"(?i)^[0-9a-f]{2}\b"#) else {throw Problem(unstable)}
+    try require(types[0].matches(#"^08\b"#),unsupported)
+    return id.uppercased()
+}
+func verifiedProcessor(_ hw:String) throws -> String {
+    let processors=groups(#"(?im)^[ \t]*--=[ \t]+uC:[ \t]*([^\r\n]*)"#,hw).map{$0.trimmingCharacters(in:.whitespaces)}
+    try require(processors.count==1 && ["AT91SAM7S512 Rev A","AT91SAM7S512 Rev B"].contains(processors[0]),"Expected one AT91SAM7S512 Rev A or Rev B processor.")
+    let platforms=groups(#"(?im)^[ \t]*Firmware\.+[ \t]*([^\r\n]*)"#,hw)
+    try require(platforms.map{$0.trimmingCharacters(in:.whitespaces)}==["PM3 GENERIC"],"Expected one PM3 GENERIC firmware platform.")
+    for label in ["Bootrom","OS"] {
+        let rows=groups("(?im)^[ \\t]*"+label+"\\.+[ \\t]*([^\\r\\n]*)",hw)
+        try require(rows.count==1 && rows[0].matches(#"^Iceman/master/v4\.21611-636-gda509461b(?:-suspect)?(?:[ \t]|$)"#),label+" version missing, conflicting or incompatible. Expected Iceman da509461b.")
+    }
+    return processors[0]
+}
 func clean(_ text: String) throws {
     let s = text.replacingOccurrences(of:#"(?i)0:\s*Failed\s*/\s*1:\s*Success"#,with:"",options:.regularExpression)
     try require(!s.isEmpty && !s.matches(#"(?i)\b(fail(ed|ure)?|error|aborted|timeout|timed out|partial|denied|couldn't|unable|incomplete|no tag)\b"#),rejected)
@@ -91,6 +121,7 @@ final class Reader {
     #endif
     let client: URL
     let port: String
+    private(set) var processor = ""
     let pin: String
     static func fingerprint(_ url:URL) throws -> String {
         let info = try fm.attributesOfItem(atPath:url.path)
@@ -141,7 +172,6 @@ final class Reader {
             try require(client.lastPathComponent=="proxmark3" && fm.isExecutableFile(atPath:client.path),"Choose a trusted native proxmark3 executable.")
             try require(Self.ports()==[port],"Connect one Proxmark3 Easy and refresh the USB port.")
         }
-        let version = "v4.21611-636-gda509461b"
         let v = try run(["--version"])
         #if LOCAL_CLIENT
         try require(groups(#"(?m)^Client:\s+Iceman/HEAD/(\S+)"#,v) == [localClientVersion],
@@ -150,13 +180,10 @@ final class Reader {
         try require(v.matches(#"(?<![A-Za-z0-9])v4\.21611-636-gda509461b(?:-suspect)?(?![A-Za-z0-9-])"#),"Use the Iceman client built from da509461b. Firmware is never flashed.")
         #endif
         let hw = try command("hw version")
-        for label in ["Bootrom","OS"] {
-            let rows = groups("(?im)^\\s*"+label+"\\.+\\s+Iceman/master/(\\S+)",hw)
-            try require(rows.count==1 && [version,version+"-suspect"].contains(rows[0]) && hw.contains("AT91SAM7S512 Rev B") && hw.contains("PM3 GENERIC"),"Client, device or firmware mismatch.")
-        }
+        processor = try verifiedProcessor(hw)
         return try body()
     }
-    private func run(_ args:[String]) throws -> String {
+    private func run(_ args:[String],initial:Bool = false) throws -> String {
         if let f = fake {return try f(args)}
         #if LOCAL_CLIENT
         try require(client.path == Self.bundled.path && pin == localClientHash,"Unrecognized client.")
@@ -186,16 +213,17 @@ final class Reader {
             Thread.sleep(forTimeInterval:0.05)
         }
         p.waitUntilExit()
-        try require(p.terminationStatus==0 && h.offsetInFile<=131072,rejected)
-        let text = String(decoding:try Data(contentsOf:log),as:UTF8.self)
-        return text.replacingOccurrences(of:#"\x1B\[[0-9;]*[a-zA-Z]"#,with:"",options:.regularExpression)
+        try require(h.offsetInFile<=131072 && p.terminationReason == .exit,rejected)
+        let text = String(decoding:try Data(contentsOf:log),as:UTF8.self).replacingOccurrences(of:#"\x1B\[[0-9;]*[a-zA-Z]"#,with:"",options:.regularExpression)
+        if p.terminationStatus != 0 && args.last=="hf 14a reader" {
+            _ = try scanIdentity(text,exit:p.terminationStatus,initial:initial)
+        }
+        try require(p.terminationStatus==0,rejected)
+        return text
     }
     private func command(_ cmd:String) throws -> String {try run(["-p",port,"-f","-c",cmd])}
-    private func identify() throws -> String {
-        let text = try command("hf 14a reader")
-        let list = groups(#"(?im)\bUID\s*:\s*([0-9a-f]{2}(?:[ \t]*[0-9a-f]{2}){3})(?![ \t]*[0-9a-f]{2}\b)"#,text)
-        try require(list.count==1 && text.matches(#"(?i)\bSAK\s*:\s*08\b"#),rejected)
-        return list[0].filter { !$0.isWhitespace }.uppercased()
+    private func identify(initial:Bool = false) throws -> String {
+        try scanIdentity(run(["-p",port,"-f","-c","hf 14a reader"],initial:initial),initial:initial)
     }
     private func keys(_ uid:String) throws -> Data {
         try require(uid.matches("^[A-F0-9]{8}$"),rejected)
@@ -248,18 +276,27 @@ final class Reader {
         return d
     }
     func read() throws -> Data? {
-        let uid = try identify()
+        let uid = try identify(initial:true)
+        var stage="Spool preparation"
+        let source:Data
         do {
-            let source = try dump(keys(uid))
+            let key = try keys(uid)
+            stage="16-sector read"
+            source = try dump(key)
+            stage="Spool format check"
             try checkHeader(source,uid)
             _ = try validateSpool(source)
-            try require(try identify()==uid,"Tag changed.")
-            return source
         } catch {
             try require(try identify()==uid,"Tag changed.")
-            _ = try blank(uid)
+            do { _ = try blank(uid) }
+            catch {
+                let reason = stage=="Spool format check" ? "Unsupported or incomplete spool data." : stage+" failed. Communication may be unstable."
+                throw Problem(reason+" Blank status unconfirmed. Nothing saved. Keep one tag still and retry. Do not reset based on this result.")
+            }
             return nil
         }
+        try require(try identify()==uid,"Tag changed. Nothing saved.")
+        return source
     }
     func prepare(_ data:Data) throws -> WritePlan {
         let profile = try validateSpool(data)

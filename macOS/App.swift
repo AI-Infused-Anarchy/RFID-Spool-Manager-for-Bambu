@@ -156,7 +156,7 @@ final class Model: ObservableObject {
         guard let s=try? validateSpool(data) else {status="Incomplete or incompatible spool backup.";return}
         let comparison = live ? lastWrite.map { $0.comparison(data)+"\n\n" } ?? "" : ""
         let message=comparison+s.summary+"\n\nDisplay metadata only. Tag signature unverified. Saving encrypts a local copy using your Mac’s Keychain."
-        guard ask("Review spool",message,"Save to library") else {status="Review closed. Nothing saved.";return}
+        guard ask(live ? "Bambu spool read successfully" : "Review spool",message,"Save to library") else {status="Review closed. Nothing saved.";return}
         task("Saving scan",{try Vault().saveScan(data)}){ _ in
             self.local[s.uid]=data;self.search="";self.material="All materials";self.scope=2;self.refresh()
             self.selected=self.items.first{$0.scans.contains{$0.uid==s.uid}}?.id
@@ -207,13 +207,20 @@ final class Model: ObservableObject {
     }
     func connect(){
         guard let r=reader() else{return}
-        task("Checking reader",{try r.session{r.port}}){self.status="Connected • "+$0}
+        task("Checking reader",{try r.session{r.port+" • "+r.processor}}){self.status="Connected • "+$0}
     }
     func read(){
         guard let r=reader(),ask("Read one spool","Place a single spool tag flat on the reader and keep it still. No data will be written.","Read") else{return}
         task("Reading tag",{try r.session{try r.read()}}){ d in
-            if let d=d { self.status="Scan complete";self.review(d,live:true) }
-            else {self.status="Blank Gen 2 CUID verified • No profile to save."}
+            if let d=d { self.status="Bambu spool read successfully";self.review(d,live:true) }
+            else {
+                self.status="Blank Gen 2 CUID verified • No profile to save."
+                let alert=NSAlert()
+                alert.messageText="Blank Gen 2 CUID verified"
+                alert.informativeText="All 16 sectors have default settings and the spool data blocks are empty. No reset is needed."
+                alert.addButton(withTitle:"Done")
+                alert.runModal()
+            }
         }
     }
     func write(_ s:Scan){

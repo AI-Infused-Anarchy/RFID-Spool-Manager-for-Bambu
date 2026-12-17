@@ -27,5 +27,5 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: bundled-${{ matrix.cpu }}
-          path: out/bundled/RFID-Spool-Manager-macOS-preview.3-${{ matrix.cpu }}.zip
+          path: out/bundled/RFID-Spool-Manager-macOS-preview.4-${{ matrix.cpu }}.zip
           if-no-files-found: error

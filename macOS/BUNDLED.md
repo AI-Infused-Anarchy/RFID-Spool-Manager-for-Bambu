@@ -1,8 +1,8 @@
-# RFID Spool Manager for Bambu • Mac preview 3
+# RFID Spool Manager for Bambu • Mac preview 4
 
 Choose arm64 for Apple Silicon or x86_64 for Intel. Extract the ZIP and move the app to Applications. Built for macOS 13+, tested in CI on macOS 15 only. The app and included native helper are ad hoc signed, without Apple Developer ID or notarization. Gatekeeper may block the download. Keep security protections enabled. Developers can build from the included source.
 
-Connect one Proxmark3 Easy (PM3 GENERIC, AT91SAM7S512 Rev B) with matching bootrom and OS v4.21611-636-gda509461b, optionally suffixed -suspect. Start with Connect and no tag. No separate Iceman installation or firmware flashing. No physical Mac reader or tag has been tested. Hardware support is experimental. The independent helper includes upstream features beyond this app. Use the app controls for personally owned filament tags only.
+Connect one Proxmark3 Easy (PM3 GENERIC, AT91SAM7S512 Rev A or Rev B) with matching bootrom and OS v4.21611-636-gda509461b, optionally suffixed -suspect. Start with Connect and no tag. No separate Iceman installation or firmware flashing. No physical Mac reader or tag has been tested. Hardware support is experimental. The independent helper includes upstream features beyond this app. Use the app controls for personally owned filament tags only.
 
 Sync retrieves pinned public data on request. No catalog, local backups or firmware images ship in this package. Private scans and recovery data use the Mac Keychain. Preserve original backups. Write only to expendable blank Gen 2 CUIDs after confirmation. An AMS may damage Block 0. Verification cannot guarantee future use. Mac reset and rewriting are unavailable. See Source/macOS/README.md for storage, privacy and recovery details. Its external client setup applies to the separate universal edition.
 

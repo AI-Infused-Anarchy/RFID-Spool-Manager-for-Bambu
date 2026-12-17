@@ -2,7 +2,7 @@
 
 ## Current qualification target
 
-One Proxmark3 Easy (AT91SAM7S512 Rev B, PM3 GENERIC) with matching Iceman da509461b and personally owned Bambu spool tags. Experimental writes are restricted to positively identified, verified blank Gen 2 CUIDs. Windows recovery records are not portable. No firmware changes.
+One Proxmark3 Easy (AT91SAM7S512 Rev A or Rev B, PM3 GENERIC) with matching Iceman da509461b and personally owned Bambu spool tags. Experimental writes are restricted to positively identified, verified blank Gen 2 CUIDs. Windows recovery records are not portable. No firmware changes.
 
 ## Before expanding support
 

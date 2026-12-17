@@ -20,6 +20,21 @@ import CryptoKit
         return d
     }
     static func main() throws {
+        let hardware="  Firmware.................. PM3 GENERIC\r\n  --= uC: AT91SAM7S512 Rev A\r\n OS... Iceman/master/v4.21611-636-gda509461b-suspect 2026\r\n Bootrom... Iceman/master/v4.21611-636-gda509461b 2026\r\n"
+        let revB=hardware.replacingOccurrences(of:"Rev A",with:"Rev B")
+        try require(try verifiedProcessor(hardware)=="AT91SAM7S512 Rev A","Rev A rejected")
+        try require(try verifiedProcessor(revB)=="AT91SAM7S512 Rev B","Rev B rejected")
+        for (field,replacement) in [("Rev A","Rev C"),("Rev A","Rev AA"),("512","256"),("GENERIC","RDV4"),("OS...","Other"),("Bootrom","Unknown"),("da509461b","invalid"),("Rev A","Rev A\n--= uC: AT91SAM7S512 Rev B")] {
+            precondition((try? verifiedProcessor(hardware.replacingOccurrences(of:field,with:replacement))) == nil)
+        }
+        let valid="[+] UID: 11 00 00 00 ( ONUID, re-used )\r\n[+] SAK: 08 [2]\r\n"
+        try require(try scanIdentity(valid)=="11000000","Annotated reader output rejected")
+        let cases:[(String,Int32,Bool,String)]=[("",246,true,"No tag"),("",-10,false,"Unstable"),("No ISO14443-A Card in field",0,true,"No tag"),("timeout",0,true,"Unstable"),(valid+valid,0,true,"Unstable"),("UID: 11000000\nSAK: 18",0,true,"Unsupported"),("UID: 11223344556677\nSAK: 08",0,true,"Unsupported"),(valid,1,true,"failed")]
+        for (text,code,initial,expected) in cases {
+            do { _ = try scanIdentity(text,exit:code,initial:initial);fatalError("Unexpected acceptance") }
+            catch let problem as Problem { precondition(problem.message.contains(expected)) }
+        }
+        print("Passed Rev A/B, firmware and scan diagnostic checks")
         try makeFolder(root)
         defer {try? fm.removeItem(at:root)}
         var source=fixture(17,blank:false)
@@ -75,7 +90,7 @@ import CryptoKit
                 let uid=card.prefix(4).hex
                 switch args.last! {
                 case "--version":return "v4.21611-636-gda509461b"
-                case "hw version":return "PM3 GENERIC AT91SAM7S512 Rev B\nOS... Iceman/master/v4.21611-636-gda509461b\nBootrom... Iceman/master/v4.21611-636-gda509461b"
+                case "hw version":return mode=="read" ? hardware : revB
                 case "hf 14a reader":return "UID: "+uid+"\nSAK: 08"
                 case "hf mf info":return mode=="unknown" ? "<n/a>" : "Magic capabilities... Gen 2 / CUID"
                 case "hf mf keygen -u 11000000 -d -k 4","hf mf keygen -u 22000000 -d -k 4":

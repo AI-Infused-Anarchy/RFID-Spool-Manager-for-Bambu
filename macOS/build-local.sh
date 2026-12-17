@@ -82,6 +82,13 @@ dest="$(mktemp -d "$target/build.XXXXXXXX")"
 ditto "$app" "$dest/$(basename "$app")"
 app="$dest/$(basename "$app")"
 codesign --verify --deep --strict "$app"
+(
+  helper="$PWD/$app/Contents/Helpers/proxmark3"
+  cd "$work/clean"
+  env -i HOME="$PWD" TMPDIR="$PWD" PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C \
+    "$helper" --incognito --version > installed.txt 2>&1
+  test "$(awk '/^Client:/ {print $2}' installed.txt)" = "Iceman/HEAD/$expected-suspect"
+)
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
   "$app/Contents/MacOS/SpoolManager" --ci-window-check > "$work/launch"
   grep -q 'window ready' "$work/launch"

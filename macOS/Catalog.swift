@@ -125,3 +125,30 @@ func bounded(_ file:URL, _ size:Int) throws -> Data {
     try require(d.count==size,"Incomplete file.")
     return d
 }
+final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+extension Catalog {
+    static func download() async throws -> Catalog {
+        let config=URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForResource=180
+        let session=URLSession(configuration:config,delegate:NoRedirect(),delegateQueue:nil)
+        defer {session.invalidateAndCancel()}
+        let (stream,response)=try await session.bytes(from:Catalog.url)
+        let cap=53095954
+        try require((response as? HTTPURLResponse)?.statusCode==200 && response.url==Catalog.url &&
+                    (response.expectedContentLength == -1 || response.expectedContentLength==Int64(cap)),"Unexpected catalog response.")
+        var data=Data(capacity:cap)
+        for try await byte in stream {
+            if data.count>=cap {throw Problem("Catalog exceeds limit.")}
+            if data.count % 65536 == 0 {try Task.checkCancellation()}
+            data.append(byte)
+        }
+        let c=try Catalog(data)
+        try Task.checkCancellation()
+        return c
+    }
+}

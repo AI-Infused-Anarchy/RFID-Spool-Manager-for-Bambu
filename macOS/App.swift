@@ -37,11 +37,6 @@ func ask(_ title:String,_ text:String,_ button:String,phrase:String? = nil) -> B
     alert.addButton(withTitle:button)
     return alert.runModal() == .alertSecondButtonReturn && (phrase==nil || field.stringValue==phrase)
 }
-final class NoRedirect: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URL, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
 final class Model: ObservableObject {
     @Published var syncJob: Task<Void,Never>?
     func duplicate(_ s:Scan)->Bool { catalog?.repeated.contains(s.uid)==true }
@@ -146,24 +141,9 @@ final class Model: ObservableObject {
             defer { busy=false; syncJob=nil }
             do {
                 let worker = Task.detached(priority:.userInitiated) {
-                    let config=URLSessionConfiguration.ephemeral
-                    config.timeoutIntervalForResource=180
-                    let session=URLSession(configuration:config,delegate:NoRedirect(),delegateQueue:nil)
-                    defer {session.invalidateAndCancel()}
-                    let (stream,response)=try await session.bytes(from:Catalog.url)
-                    let cap=53095954
-                    try require((response as? HTTPURLResponse)?.statusCode==200 && response.url==Catalog.url &&
-                                (response.expectedContentLength == -1 || response.expectedContentLength==Int64(cap)),"Unexpected catalog response.")
-                    var data=Data(capacity:cap)
-                    for try await byte in stream {
-                        if data.count>=cap {throw Problem("Catalog exceeds limit.")}
-                        if data.count % 65536 == 0 {try Task.checkCancellation()}
-                        data.append(byte)
-                    }
-                    let c=try Catalog(data)
-                    try Task.checkCancellation()
+                    let c=try await Catalog.download()
                     try makeFolder(root)
-                    try data.write(to:cache,options:.atomic)
+                    try c.archive.write(to:cache,options:.atomic)
                     return c
                 }
                 let parsed=try await withTaskCancellationHandler(operation:{try await worker.value},onCancel:{worker.cancel()})

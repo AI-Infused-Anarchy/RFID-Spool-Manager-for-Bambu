@@ -1,7 +1,9 @@
 import Foundation
 @main struct CatalogTest {
-    static func main() throws {
-        let index = try Catalog(bounded(URL(fileURLWithPath:CommandLine.arguments[1]),53095954))
+    static func main() async throws {
+        let delegate: URLSessionTaskDelegate = NoRedirect()
+        precondition(delegate.urlSession(_:task:willPerformHTTPRedirection:newRequest:completionHandler:) != nil)
+        let index = try await Catalog.download()
         var count=0
         for scan in index.scans {
             let data=try Catalog.record(index.archive,scan.offset)

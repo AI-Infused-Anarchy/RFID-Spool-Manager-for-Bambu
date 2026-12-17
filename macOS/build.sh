@@ -9,10 +9,10 @@ app="$out/RFID Spool Manager for Bambu.app"
 bin="$app/Contents/MacOS"
 res="$app/Contents/Resources"
 mkdir -p "$bin" "$res"
-swiftc -D TESTING -swift-version 5 Catalog.swift Vault.swift Reader.swift Tests.swift -o "$out/tests"
+swiftc -warnings-as-errors -D TESTING -swift-version 5 Catalog.swift Vault.swift Reader.swift Tests.swift -o "$out/tests"
 "$out/tests"
 for arch in arm64 x86_64; do
-  swiftc -swift-version 5 -O -target "$arch-apple-macos13.0" Catalog.swift Vault.swift Reader.swift App.swift Window.swift -o "$out/$arch"
+  swiftc -warnings-as-errors -swift-version 5 -O -target "$arch-apple-macos13.0" Catalog.swift Vault.swift Reader.swift App.swift Window.swift -o "$out/$arch"
 done
 lipo -create "$out/arm64" "$out/x86_64" -output "$bin/SpoolManager"
 lipo "$bin/SpoolManager" -verify_arch arm64 x86_64

@@ -1,0 +1,49 @@
+name: Mac client qualification
+on:
+  push:
+    branches: [codex/macos]
+    paths: [.github/workflows/mac-client.yml]
+permissions: {}
+jobs:
+  qualification:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            cpu: arm64
+          - runner: macos-15-intel
+            cpu: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - name: Verify source revisions and compile native client only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.cpu }}"
+          export MACOSX_DEPLOYMENT_TARGET=13.0
+          pm=da509461b734a61994f8e430e3151e9084bf9718
+          lz=ebb370ca83af193212df4dcbadcc5d87bc0de2f0
+          git clone -q --no-checkout https://github.com/RfidResearchGroup/proxmark3.git pm
+          git -C pm checkout -q --detach "$pm"
+          test "$(git -C pm rev-parse HEAD)" = "$pm"
+          git -C pm config core.abbrev 9
+          git -C pm describe --always
+          git clone -q --no-checkout https://github.com/lz4/lz4.git lz
+          git -C lz checkout -q --detach "$lz"
+          test "$(git -C lz rev-parse HEAD)" = "$lz"
+          make -C lz/lib -j3 liblz4.a
+          export CPATH="$PWD/lz/lib" LIBRARY_PATH="$PWD/lz/lib"
+          make -C pm/client -j3 proxmark3 PLATFORM=PM3GENERIC USE_BREW=0 SKIPQT=1 SKIPPYTHON=1 SKIPGD=1 SKIPBT=1 SKIPREADLINE=1 SKIPJANSSONSYSTEM=1 SKIPLUASYSTEM=1 SKIPWHEREAMISYSTEM=1
+          mkdir "$RUNNER_TEMP/clean"
+          cd "$RUNNER_TEMP/clean"
+          cp "$GITHUB_WORKSPACE/pm/client/proxmark3" .
+          test "$(lipo -archs proxmark3)" = "${{ matrix.cpu }}"
+          otool -L proxmark3
+          otool -L proxmark3 | awk 'NR>1 && $1 !~ /^\/(usr\/lib|System\/Library)\// {exit 1}'
+          otool -l proxmark3 | awk '$1=="cmd" && $2=="LC_RPATH" {exit 1} $1=="minos" && $2=="13.0" {ok=1} END {if (!ok) exit 1}'
+          env -i HOME="$PWD" PATH=/usr/bin:/bin ./proxmark3 --version > version.txt 2>&1
+          cat version.txt
+          grep -Eq '(^|[^[:alnum:]])v4\.21611-636-gda509461b(-suspect)?([^[:alnum:]-]|$)' version.txt
+          shasum -a 256 proxmark3

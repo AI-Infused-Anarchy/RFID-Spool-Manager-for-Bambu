@@ -125,7 +125,16 @@ struct LibraryView:View {
                 Spacer()
                 Text(m.ports.count==1 ? m.ports[0]:"USB reader").font(.caption.monospaced())
             }.padding(12)
-        }.disabled(m.busy).tint(accent).frame(minWidth:910,minHeight:600).onAppear{m.start()}
+        }.disabled(m.busy).tint(accent).frame(minWidth:910,minHeight:600).onAppear{
+            if CommandLine.arguments.contains("--ci-window-check") && ProcessInfo.processInfo.environment["GITHUB_ACTIONS"]=="true" {
+                DispatchQueue.main.asyncAfter(deadline:.now()+1) {
+                    if NSApplication.shared.windows.contains(where:{$0.isVisible && $0.title=="RFID Spool Manager for Bambu"}) {
+                        print("window ready")
+                    }
+                    NSApplication.shared.terminate(nil)
+                }
+            } else {m.start()}
+        }
     }
 }
 final class Delegate:NSObject,NSApplicationDelegate {

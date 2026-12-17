@@ -14,7 +14,8 @@ for arch in arm64 x86_64; do
   swiftc -swift-version 5 -O -target "$arch-apple-macos13.0" Catalog.swift Vault.swift Reader.swift App.swift Window.swift -o "$out/$arch"
 done
 lipo -create "$out/arm64" "$out/x86_64" -output "$bin/SpoolManager"
-lipo -verify_arch arm64 x86_64 "$bin/SpoolManager"
+lipo "$bin/SpoolManager" -verify_arch arm64 x86_64
+lipo -info "$bin/SpoolManager"
 cp Info.plist "$app/Contents/"
 plutil -lint "$app/Contents/Info.plist"
 cp ../LICENSE ../THIRD_PARTY_NOTICES.md README.md "$res/"
@@ -27,7 +28,12 @@ done
 iconutil -c icns "$icon" -o "$res/Spool.icns"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
-git archive --format=zip --output="$out/Source.zip" HEAD
+if git rev-parse --verify HEAD >/dev/null 2>&1; then
+  git archive --format=zip --output="$out/Source.zip" HEAD
+else
+  echo "Build from a Git checkout with the corresponding source." >&2
+  exit 1
+fi
 cd "$out"
 mkdir -p package
 ditto "$app" "package/$(basename "$app")"
@@ -36,3 +42,15 @@ ditto -c -k --sequesterRsrc package RFID-Spool-Manager-macOS-universal.zip
 shasum -a 256 RFID-Spool-Manager-macOS-universal.zip > SHA256SUMS.txt
 ditto -x -k RFID-Spool-Manager-macOS-universal.zip check
 codesign --verify --strict "check/$(basename "$app")"
+
+if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+  "check/$(basename "$app")/Contents/MacOS/SpoolManager" --ci-window-check > window-result.txt &
+  pid=$!
+  for i in {1..40}; do
+    if ! kill -0 "$pid" 2>/dev/null; then break; fi
+    sleep 0.5
+  done
+  if kill -0 "$pid" 2>/dev/null; then kill "$pid"; exit 1; fi
+  wait "$pid"
+  grep -q 'window ready' window-result.txt
+fi

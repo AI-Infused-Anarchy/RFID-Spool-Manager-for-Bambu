@@ -81,7 +81,7 @@ struct WritePlan {
 final class Reader {
     #if LOCAL_CLIENT
     static var bundled: URL {
-        Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/proxmark3")
+        Bundle.main.bundleURL.resolvingSymlinksInPath().appendingPathComponent("Contents/Helpers/proxmark3")
     }
     static func verifyBundle() throws {
         let actual = try fingerprint(bundled)

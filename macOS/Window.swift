@@ -137,7 +137,7 @@ struct LibraryView:View {
                 DispatchQueue.main.asyncAfter(deadline:.now()+1) {
                     if NSApplication.shared.windows.contains(where:{$0.isVisible && $0.title=="RFID Spool Manager for Bambu"}) {
                         #if LOCAL_CLIENT
-                        do { try Reader.verifyBundle() } catch { fatalError("Invalid client") }
+                        do { try Reader.verifyBundle() } catch { fatalError("Client verification failed: \(error)") }
                         #endif
                         print("window ready")
                     }

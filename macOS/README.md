@@ -1,6 +1,8 @@
-# RFID Spool Manager for Bambu • Mac preview 2
+# RFID Spool Manager for Bambu • Mac preview 3
 
 Independent GPLv3 project by AI Infused Anarchy. macOS 13+ on Apple Silicon or Intel. Experimental hardware support. No affiliation with Bambu Lab.
+
+For the native bundled prerelease see BUNDLED.md in the repository or README.md at the top of the extracted package. The following setup is for the universal external-client edition only.
 
 Extract the ZIP and move the app to Applications. This development package is ad hoc signed only. No Apple Developer ID or notarization. Gatekeeper can block it. Keep protections enabled. Build locally from Source.zip or branch codex/macos with a current Xcode command-line toolchain (CI uses macOS 15). From the extracted source root:
 

@@ -40,6 +40,7 @@ struct Inspector: View {
                     row("Source",s.local ? "Local copy":"GitHub")
                     row("Profile",s.code)
                     row("UID",s.uid)
+                    if m.duplicate(s) {Text(m.conflict(s) ? "Conflicting public records for this UID. Writing disabled." : "This UID occurs more than once in the catalog. Check source and color.").foregroundStyle(.orange)}
                     row("Produced",s.produced.isEmpty ? "Unknown":s.produced)
                     row("Weight",(1...10000).contains(s.weight) ? "\(s.weight) g":"Unknown")
                     row("Diameter",s.diameter>0 && s.diameter<=5 ? String(format:"%.2f mm",s.diameter):"Unknown")
@@ -57,7 +58,7 @@ struct Inspector: View {
                 }
                 Divider()
                 Text("Tag signatures and actual filament are unverified. Writing requires an expendable blank Gen 2 CUID.").font(.callout).foregroundStyle(.secondary)
-                Button{m.write(s)}label:{Label("Write Tag…",systemImage:"wave.3.right").frame(maxWidth:.infinity)}.controlSize(.large).buttonStyle(.borderedProminent)
+                Button{m.write(s)}label:{Label("Write Tag…",systemImage:"wave.3.right").frame(maxWidth:.infinity)}.controlSize(.large).buttonStyle(.borderedProminent).disabled(m.conflict(s))
             }.padding(22)
         }
     }
@@ -70,7 +71,7 @@ struct LibraryView:View {
                 Image(systemName:"circle.hexagongrid.fill").font(.largeTitle).foregroundStyle(.mint)
                 VStack(alignment:.leading){
                     Text("RFID Spool Manager for Bambu").font(.title3.bold())
-                    Text("AI Infused Anarchy    /    Mac preview").font(.caption).foregroundStyle(.mint)
+                    Text("AI Infused Anarchy    /    Mac preview 2").font(.caption).foregroundStyle(.mint)
                 }
                 Spacer()
                 Button("Reader setup…"){m.setup()}
@@ -125,7 +126,9 @@ struct LibraryView:View {
                 Spacer()
                 Text(m.ports.count==1 ? m.ports[0]:"USB reader").font(.caption.monospaced())
             }.padding(12)
-        }.disabled(m.busy).tint(accent).frame(minWidth:910,minHeight:600).onAppear{
+        }.disabled(m.busy).overlay(alignment:.bottomTrailing){
+            if let job=m.syncJob { Button("Cancel sync"){job.cancel()}.padding(8).background(.regularMaterial) }
+        }.tint(accent).frame(minWidth:910,minHeight:600).onAppear{
             if CommandLine.arguments.contains("--ci-window-check") && ProcessInfo.processInfo.environment["GITHUB_ACTIONS"]=="true" {
                 DispatchQueue.main.asyncAfter(deadline:.now()+1) {
                     if NSApplication.shared.windows.contains(where:{$0.isVisible && $0.title=="RFID Spool Manager for Bambu"}) {

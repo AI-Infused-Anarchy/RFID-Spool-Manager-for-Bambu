@@ -6,6 +6,19 @@ import CryptoKit
 struct Vault {
     let folder: URL
     let key: SymmetricKey
+    #if TESTING
+    init(testFolder:URL, testKey:SymmetricKey) {folder=testFolder;key=testKey}
+    #endif
+    static func canInitialize(_ parent:URL) throws -> Bool {
+        for name in ["Library","Recovery"] {
+            let path = parent.appendingPathComponent(name)
+            if fm.fileExists(atPath:path.path) {
+                let files = try fm.contentsOfDirectory(atPath:path.path)
+                if files.contains(where:{name=="Recovery" || $0.hasSuffix(".spool")}) {return false}
+            }
+        }
+        return true
+    }
     init() throws {
         folder = root.appendingPathComponent("Library")
         try makeFolder(folder)
@@ -16,6 +29,7 @@ struct Vault {
         var found: CFTypeRef?
         let status = SecItemCopyMatching(read as CFDictionary,&found)
         if status == errSecItemNotFound {
+            try require(try Self.canInitialize(root),"Existing encrypted records have no available Keychain key. Restore the original login Keychain before continuing.")
             let generated = SymmetricKey(size:.bits256)
             var add = query
             add[kSecValueData as String] = generated.withUnsafeBytes { Data($0) }

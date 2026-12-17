@@ -25,7 +25,8 @@ func validateSpool(_ d:Data) throws -> Scan {
     for i in stride(from:54,to:1024,by:64) {
         try require(d[i..<i+4].hex=="87878769","Unsupported spool permissions.")
     }
-    for i in 40..<64 where i%4 != 3 {
+    // Block 41 is legitimately empty in most pinned scans. All other data blocks here are required.
+    for i in 40..<64 where i%4 != 3 && i != 41 {
         try require(d[i*16..<i*16+16].contains { $0 != 0 },"Incomplete spool data.")
     }
     return s
@@ -45,15 +46,32 @@ struct WritePlan {
 final class Reader {
     let client: URL
     let port: String
+    let pin: String
+    static func fingerprint(_ url:URL) throws -> String {
+        let info = try fm.attributesOfItem(atPath:url.path)
+        guard url.lastPathComponent=="proxmark3", fm.isExecutableFile(atPath:url.path),
+              let size=info[.size] as? NSNumber, (4096...134217728).contains(size.intValue),
+              let mode=info[.posixPermissions] as? NSNumber, mode.intValue & 0o6002 == 0 else {
+            throw Problem("Expected a regular Mac client without elevated or world-writable permissions.")
+        }
+        let bytes=try bounded(url,size.intValue)
+        try require(["CFFAEDFE","CAFEBABE","CAFEBABF"].contains(bytes.prefix(4).hex),"A native Mac executable is required.")
+        return bytes.digest
+    }
     let work: URL
     var fake: (([String]) throws -> String)?
     static func ports() -> [String] {
         ((try? fm.contentsOfDirectory(atPath:"/dev")) ?? []).filter { $0.matches(#"^cu\.usbmodem[A-Za-z0-9_-]+$"#) }.map { "/dev/"+$0 }.sorted()
     }
-    init(_ client:URL,_ port:String) {
+    init(_ client:URL,_ port:String, pin:String = "") {
+        self.pin=pin
         self.client = client.resolvingSymlinksInPath()
         self.port = port
-        work = fm.temporaryDirectory.appendingPathComponent("Spools-"+UUID().uuidString)
+        #if TESTING
+        work = root.appendingPathComponent("Sessions/"+UUID().uuidString)
+        #else
+        work = fm.temporaryDirectory.appendingPathComponent("SpoolManager-Sessions/"+UUID().uuidString)
+        #endif
     }
     func file(_ name:String) -> URL {work.appendingPathComponent(name)}
     func session<T>(_ body:() throws -> T) throws -> T {
@@ -62,15 +80,25 @@ final class Reader {
         try require(fd>=0,"Reader lock unavailable.")
         defer {close(fd)}
         try require(flock(fd,LOCK_EX|LOCK_NB)==0,"Another reader session is active.")
+        let parent = work.deletingLastPathComponent()
+        try makeFolder(parent)
+        try require(try fm.contentsOfDirectory(atPath:parent.path).isEmpty,
+                    "A previous reader session left sensitive files. Close all readers, inspect SpoolManager-Sessions in the user temporary directory and securely remove only the abandoned session before retrying.")
         try makeFolder(work)
-        defer {try? fm.removeItem(at:work)}
+        let result = Result { try checked(body) }
+        do { try fm.removeItem(at:work) } catch {
+            throw Problem("Sensitive session files could not be removed. Preserve Recovery and check SpoolManager-Sessions. Do not repeat a write.")
+        }
+        return try result.get()
+    }
+    private func checked<T>(_ body:() throws -> T) throws -> T {
         if fake==nil {
             try require(client.lastPathComponent=="proxmark3" && fm.isExecutableFile(atPath:client.path),"Choose a trusted native proxmark3 executable.")
             try require(Self.ports()==[port],"Connect one Proxmark3 Easy and refresh the USB port.")
         }
         let version = "v4.21611-636-gda509461b"
         let v = try run(["--version"])
-        try require(v.contains(version),"Use the Iceman client built from da509461b. Firmware is never flashed.")
+        try require(v.matches(#"(?<![A-Za-z0-9])v4\.21611-636-gda509461b(?:-suspect)?(?![A-Za-z0-9-])"#),"Use the Iceman client built from da509461b. Firmware is never flashed.")
         let hw = try command("hw version")
         for label in ["Bootrom","OS"] {
             let rows = groups("(?im)^\\s*"+label+"\\.+\\s+Iceman/master/(\\S+)",hw)
@@ -80,6 +108,8 @@ final class Reader {
     }
     private func run(_ args:[String]) throws -> String {
         if let f = fake {return try f(args)}
+        try require(try Reader.fingerprint(client)==pin,"Reader client changed. Verify its origin and repeat Reader setup.")
+        try require(Self.ports()==[port],"USB device list changed. Stop and inspect the connection.")
         let p = Process(), log = file("process.out")
         try Data().write(to:log)
         defer {try? fm.removeItem(at:log)}

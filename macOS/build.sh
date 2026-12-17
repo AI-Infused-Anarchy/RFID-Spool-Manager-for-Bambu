@@ -2,13 +2,14 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p ../out/mac
-out="$(cd ../out/mac && pwd)"
+dest="$(cd ../out/mac && pwd)"
+out="$(mktemp -d "$dest/run.XXXXXXXX")"
 export MACOSX_DEPLOYMENT_TARGET=13.0
 app="$out/RFID Spool Manager for Bambu.app"
 bin="$app/Contents/MacOS"
 res="$app/Contents/Resources"
 mkdir -p "$bin" "$res"
-swiftc -swift-version 5 Catalog.swift Vault.swift Reader.swift Tests.swift -o "$out/tests"
+swiftc -D TESTING -swift-version 5 Catalog.swift Vault.swift Reader.swift Tests.swift -o "$out/tests"
 "$out/tests"
 for arch in arm64 x86_64; do
   swiftc -swift-version 5 -O -target "$arch-apple-macos13.0" Catalog.swift Vault.swift Reader.swift App.swift Window.swift -o "$out/$arch"
@@ -28,12 +29,10 @@ done
 iconutil -c icns "$icon" -o "$res/Spool.icns"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
-if git rev-parse --verify HEAD >/dev/null 2>&1; then
-  git archive --format=zip --output="$out/Source.zip" HEAD
-else
-  echo "Build from a Git checkout with the corresponding source." >&2
-  exit 1
-fi
+(
+  cd ..
+  /usr/bin/zip -q "$out/Source.zip" LICENSE THIRD_PARTY_NOTICES.md macOS/{App.swift,Catalog.swift,CatalogTest.swift,Icon.png,Info.plist,README.md,Reader.swift,Tests.swift,Vault.swift,Window.swift,build.sh,ROADMAP.md}
+)
 cd "$out"
 mkdir -p package
 ditto "$app" "package/$(basename "$app")"
@@ -54,3 +53,6 @@ if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
   wait "$pid"
   grep -q 'window ready' window-result.txt
 fi
+
+cp RFID-Spool-Manager-macOS-universal.zip SHA256SUMS.txt Source.zip "$dest/"
+echo "Verified universal package in $dest"

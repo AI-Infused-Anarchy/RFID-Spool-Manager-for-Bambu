@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import Foundation
+import CryptoKit
 
 @main struct Tests {
     static func fixture(_ id:UInt8, blank:Bool)->Data {
@@ -19,7 +20,39 @@ import Foundation
         return d
     }
     static func main() throws {
-        let source=fixture(17,blank:false)
+        try makeFolder(root)
+        defer {try? fm.removeItem(at:root)}
+        var source=fixture(17,blank:false)
+        source[41*16]=0
+        _ = try validateSpool(source)
+        var incomplete=source
+        incomplete[52*16]=0
+        precondition((try? validateSpool(incomplete))==nil)
+        let key=SymmetricKey(size:.bits256)
+        let lib=root.appendingPathComponent("Library")
+        try makeFolder(lib)
+        let store=Vault(testFolder:lib,testKey:key)
+        try store.saveScan(source)
+        let saved=lib.appendingPathComponent("11000000.spool")
+        let reopened=Vault(testFolder:lib,testKey:key)
+        try require(try reopened.open(saved,size:1024)==source,"Round trip failed")
+        try require(try !Vault.canInitialize(root),"Would replace lost key")
+        precondition((try? store.saveScan(source))==nil)
+        var sealed=try Data(contentsOf:saved)
+        sealed[100] ^= 1
+        try sealed.write(to:saved)
+        precondition((try? reopened.open(saved,size:1024))==nil)
+        let testFile=root.appendingPathComponent("proxmark3")
+        var binary=Data(repeating:0,count:8192)
+        binary.replaceSubrange(0..<4,with:[0xCF,0xFA,0xED,0xFE])
+        try binary.write(to:testFile)
+        try fm.setAttributes([.posixPermissions:0o700],ofItemAtPath:testFile.path)
+        let pin=try Reader.fingerprint(testFile)
+        binary[64]=1
+        try binary.write(to:testFile)
+        try fm.setAttributes([.posixPermissions:0o700],ofItemAtPath:testFile.path)
+        try require(try Reader.fingerprint(testFile) != pin,"Modified client not detected")
+        print("Passed encrypted vault round-trip, overwrite, tampering, missing-key and client change checks")
         for mode in ["ok","cancel","changed","unknown","fault","read","blank","dirty","recovery"] {
             let r=Reader(URL(fileURLWithPath:"/invalid"),"test")
             var card=mode=="read" ? source : fixture(34,blank:true)
@@ -70,6 +103,7 @@ import Foundation
             }catch{if ["ok","read","blank"].contains(mode){throw error}}
             precondition(finished==["ok","read","blank"].contains(mode))
             precondition(writes==(["ok","fault"].contains(mode) ? 1 : 0))
+            precondition(!fm.fileExists(atPath:r.work.path))
             r.fake=nil
         }
         print("Passed simulated read, write, verification and safety checks")

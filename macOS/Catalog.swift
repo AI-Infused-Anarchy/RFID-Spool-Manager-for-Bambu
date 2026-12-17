@@ -58,6 +58,8 @@ struct Catalog {
     static let hash = "F5D99153421F0DAB071108D15E68557CF1F89C8C4194E7B3E293D9851C3798EA"
     let archive: Data
     let scans: [Scan]
+    let repeated: Set<String>
+    let conflicting: Set<String>
     // Read only the pinned archive's fixed-size spool records. Never extract paths.
     static func record(_ data: Data, _ i: Int) throws -> Data {
         let n = data.count
@@ -93,13 +95,27 @@ struct Catalog {
             scan.offset = i; result.append(scan)
         }
         try require(result.count>9000,"Catalog incomplete.")
+        let collisions = Dictionary(grouping:result,by:{$0.uid}).filter{$0.value.count>1}
+        repeated = Set(collisions.keys)
+        conflicting = Set(try collisions.compactMap { uid,rows in
+            let hashes = try rows.map { try Self.record(data,$0.offset).digest }
+            return Set(hashes).count > 1 ? uid : nil
+        })
         archive = data; scans = result
     }
 }
 let fm = FileManager.default
+#if TESTING
+let root = fm.temporaryDirectory.appendingPathComponent("SpoolTests-"+UUID().uuidString)
+#else
 let root = fm.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("AIInfusedAnarchy/SpoolManager")
+#endif
 func makeFolder(_ path:URL) throws {
     try fm.createDirectory(at:path,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+    let attrs=try fm.attributesOfItem(atPath:path.path)
+    try require(attrs[.type] as? FileAttributeType == .typeDirectory &&
+                (attrs[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),"Unsafe local directory.")
+    try fm.setAttributes([.posixPermissions:0o700],ofItemAtPath:path.path)
 }
 func bounded(_ file:URL, _ size:Int) throws -> Data {
     let a = try fm.attributesOfItem(atPath:file.path)

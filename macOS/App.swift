@@ -37,7 +37,15 @@ func ask(_ title:String,_ text:String,_ button:String,phrase:String? = nil) -> B
     alert.addButton(withTitle:button)
     return alert.runModal() == .alertSecondButtonReturn && (phrase==nil || field.stringValue==phrase)
 }
+final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URL, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
 final class Model: ObservableObject {
+    @Published var syncJob: Task<Void,Never>?
+    func duplicate(_ s:Scan)->Bool { catalog?.repeated.contains(s.uid)==true }
+    func conflict(_ s:Scan)->Bool { catalog?.conflicting.contains(s.uid)==true }
     @Published var status = "Sync GitHub to load the filament catalog, or inspect a local backup."
     static var running = false
     @Published var busy = false { didSet { Model.running = busy } }
@@ -75,10 +83,15 @@ final class Model: ObservableObject {
     func refresh(){
         var scans=catalog?.scans ?? []
         var names=[String:Scan]()
-        for s in scans {names[s.code+s.rgb]=s}
+        var ambiguous = Set<String>()
+        for s in scans {
+            let key=s.code+s.rgb
+            if let other=names[key], other.group != s.group {ambiguous.insert(key)}
+            names[key]=s
+        }
         for data in local.values {
             if let raw=try? Scan(data) {
-                let label=names[raw.code+raw.rgb]
+                let label = ambiguous.contains(raw.code+raw.rgb) ? nil : names[raw.code+raw.rgb]
                 var s=(try? Scan(data,material:label?.material,color:label?.color)) ?? raw
                 s.local=true; scans.append(s)
             }
@@ -100,7 +113,7 @@ final class Model: ObservableObject {
             }
         }
         if group==nil {selected=items.first?.id}
-        if !term.isEmpty { pick=group?.scans.first{$0.uid.lowercased()==term}?.id }
+        pick = term.isEmpty ? nil : group?.scans.first{$0.uid.lowercased()==term}?.id
     }
     func star(_ s:Scan){
         if !stars.insert(s.group).inserted {stars.remove(s.group)}
@@ -129,20 +142,33 @@ final class Model: ObservableObject {
     func sync(){
         guard !busy else{return}
         busy=true;status="Downloading pinned GitHub catalog • 53 MB"
-        Task {
+        syncJob = Task { @MainActor in
+            defer { busy=false; syncJob=nil }
             do {
-                let (file,response)=try await URLSession.shared.download(from:Catalog.url)
-                defer{try? fm.removeItem(at:file)}
-                try require((response as? HTTPURLResponse)?.statusCode==200 && response.url?.host=="codeload.github.com","Catalog download failed.")
-                let parsed=try await Task.detached {
-                    let data=try bounded(file,53095954)
+                let worker = Task.detached(priority:.userInitiated) {
+                    let config=URLSessionConfiguration.ephemeral
+                    config.timeoutIntervalForResource=180
+                    let session=URLSession(configuration:config,delegate:NoRedirect(),delegateQueue:nil)
+                    defer {session.invalidateAndCancel()}
+                    let (stream,response)=try await session.bytes(from:Catalog.url)
+                    let cap=53095954
+                    try require((response as? HTTPURLResponse)?.statusCode==200 && response.url==Catalog.url &&
+                                (response.expectedContentLength == -1 || response.expectedContentLength==Int64(cap)),"Unexpected catalog response.")
+                    var data=Data(capacity:cap)
+                    for try await byte in stream {
+                        if data.count>=cap {throw Problem("Catalog exceeds limit.")}
+                        if data.count % 65536 == 0 {try Task.checkCancellation()}
+                        data.append(byte)
+                    }
                     let c=try Catalog(data)
+                    try Task.checkCancellation()
                     try makeFolder(root)
                     try data.write(to:cache,options:.atomic)
                     return c
-                }.value
-                await MainActor.run {catalog=parsed;refresh();busy=false;status="\(parsed.scans.count) public scans • Pinned revision d2778110"}
-            } catch {await MainActor.run {busy=false;status="Could not verify the catalog. Previous data unchanged."}}
+                }
+                let parsed=try await withTaskCancellationHandler(operation:{try await worker.value},onCancel:{worker.cancel()})
+                catalog=parsed;refresh();status="\(parsed.scans.count) public scans • Pinned revision d2778110"
+            } catch {status=Task.isCancelled ? "Sync canceled." : "Could not verify the catalog. Previous data unchanged."}
         }
     }
     func review(_ data:Data) {
@@ -172,7 +198,15 @@ final class Model: ObservableObject {
     func setup(){
         let panel=NSOpenPanel();panel.message="Choose the trusted Iceman proxmark3 executable. Use ⇧⌘G to enter its path."
         if panel.runModal() == .OK,let u=panel.url, u.lastPathComponent=="proxmark3" {
-            client=u.path;UserDefaults.standard.set(client,forKey:"client")
+            let real=u.resolvingSymlinksInPath()
+            do {
+                let hash=try Reader.fingerprint(real)
+                guard ask("Trust this local program?",real.path+"\n\nSHA-256\n"+hash+"\n\nVerify the build and its libraries independently. This program will run with your account permissions and can access tag data. This fingerprint detects later changes only.","Trust this build") else{return}
+                client=real.path
+                UserDefaults.standard.set(client,forKey:"client")
+                UserDefaults.standard.set(hash,forKey:"clientSHA256")
+                status="Client pinned. Connect to verify hardware."
+            } catch {status="Cannot verify a native proxmark3 executable."}
         }
         ports=Reader.ports()
     }
@@ -180,7 +214,8 @@ final class Model: ObservableObject {
         ports=Reader.ports()
         guard !client.isEmpty else{status="Choose the trusted Iceman executable in Reader setup.";return nil}
         guard ports.count==1 else{status="Connect one USB Proxmark3 Easy. Disconnect other USB modems.";return nil}
-        return Reader(URL(fileURLWithPath:client),ports[0])
+        guard let pin=UserDefaults.standard.string(forKey:"clientSHA256") else{status="Use Reader setup to verify this client before connecting.";return nil}
+        return Reader(URL(fileURLWithPath:client),ports[0],pin:pin)
     }
     func connect(){
         guard let r=reader() else{return}
@@ -194,6 +229,7 @@ final class Model: ObservableObject {
         }
     }
     func write(_ s:Scan){
+        guard !conflict(s) else {status="Blocked because the catalog contains inconsistent data for this UID.";return}
         guard let r=reader(),ask("Inspect a blank Gen 2 CUID","Experimental Mac support. Remove genuine tags. Use only one expendable blank Gen 2 CUID you own. No changes before the second confirmation.","Inspect") else{return}
         let source=s.local ? local[s.uid] : (try? Catalog.record(catalog?.archive ?? Data(),s.offset))
         guard let data=source else{status="Source unavailable.";return}
@@ -203,7 +239,7 @@ final class Model: ObservableObject {
                     DispatchQueue.main.sync {
                         let phrase="WRITE "+plan.target
                         let warning="I confirm this is my expendable blank Gen 2 CUID. All tag contents and UID will change. Interruption can ruin the tag. Keep it still until readback ends. An encrypted recovery copy will be saved first. No automatic rollback.\n\nType "+phrase+" to proceed."
-                        return ask("Write to "+plan.target+"?",s.material+" • "+s.color+"\n"+plan.profile.summary+"\n\n"+warning,"Write & verify",phrase:phrase)
+                        return ask("Write to "+plan.target+"?",(s.local ? "Local copy" : "Pinned GitHub scan")+"\n"+s.material+" • "+s.color+"\n"+plan.profile.summary+"\n\n"+warning,"Write & verify",phrase:phrase)
                     }
                 },backup:{try Vault().recovery($0.blank,$0.source)})
             }

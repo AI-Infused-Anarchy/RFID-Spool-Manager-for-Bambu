@@ -2,7 +2,7 @@ name: Mac client qualification
 on:
   push:
     branches: [codex/macos]
-    paths: [.github/workflows/mac-client.yml, macOS/build-local.sh]
+    paths: [.github/workflows/mac-client.yml, macOS/build-local.sh, macOS/package-client.sh, macOS/notices.sh, macOS/BUNDLED.md]
 permissions: {}
 jobs:
   qualification:

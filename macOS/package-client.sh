@@ -10,7 +10,7 @@ vendor="$source/vendor"
 mkdir -p "$vendor/pm" "$vendor/lz" ../out/bundled
 echo "$cpu" > "$vendor/architecture"
 git -C .. archive HEAD LICENSE THIRD_PARTY_NOTICES.md macOS .github/workflows/mac-client.yml | tar -xf - -C "$source"
-git -C "$work/pm" archive HEAD LICENSE.txt AUTHORS.md Makefile Makefile.defs Makefile.host Makefile.platform.sample common_arm/Makefile.hal common_fpga/fpga.h include common client/Makefile client/src client/include client/deps tools/mkversion.sh ':!client/deps/linenoise-ng-1.0.1.zip' | tar -xf - -C "$vendor/pm"
+git -C "$work/pm" archive HEAD LICENSE.txt AUTHORS.md Makefile Makefile.defs Makefile.host Makefile.platform.sample common_arm/Makefile.hal armsrc/Standalone/Makefile.hal common_fpga/fpga.h include common client/Makefile client/src client/include client/deps tools/mkversion.sh ':!client/deps/linenoise-ng-1.0.1.zip' | tar -xf - -C "$vendor/pm"
 cp "$work/pm/.Makefile.options.cache" "$vendor/pm/"
 cp "$work/pm/client/src/version_pm3.c" "$vendor/pm/client/src/"
 if [[ "$cpu" == x86_64 ]]; then

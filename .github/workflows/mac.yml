@@ -1,0 +1,21 @@
+name: macOS universal
+on:
+  push:
+    branches: [codex/macos]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - name: Validate pinned public catalog
+        working-directory: macOS
+        run: |
+          swiftc -swift-version 5 Catalog.swift CatalogTest.swift -o /tmp/testcatalog
+          curl -fsSL --max-time 90 --max-filesize 53095954 https://codeload.github.com/queengooborg/Bambu-Lab-RFID-Library/zip/d27781108dc077a0a47cf633babe89f0593a027c -o /tmp/catalog.zip
+          /tmp/testcatalog /tmp/catalog.zip

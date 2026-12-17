@@ -194,10 +194,16 @@ final class Model: ObservableObject {
     }
     func reader() -> Reader? {
         ports=Reader.ports()
+        #if LOCAL_CLIENT
+        do {try Reader.verifyBundle()} catch {status="Bundled client failed verification. Rebuild this app.";return nil}
+        guard ports.count==1 else{status="Connect one USB Proxmark3 Easy. Disconnect other USB modems.";return nil}
+        return Reader(Reader.bundled,ports[0],pin:localClientHash)
+        #else
         guard !client.isEmpty else{status="Choose the trusted Iceman executable in Reader setup.";return nil}
         guard ports.count==1 else{status="Connect one USB Proxmark3 Easy. Disconnect other USB modems.";return nil}
         guard let pin=UserDefaults.standard.string(forKey:"clientSHA256") else{status="Use Reader setup to verify this client before connecting.";return nil}
         return Reader(URL(fileURLWithPath:client),ports[0],pin:pin)
+        #endif
     }
     func connect(){
         guard let r=reader() else{return}

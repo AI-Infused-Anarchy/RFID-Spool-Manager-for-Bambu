@@ -79,6 +79,16 @@ struct WritePlan {
     let target: String
 }
 final class Reader {
+    #if LOCAL_CLIENT
+    static var bundled: URL {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/proxmark3")
+    }
+    static func verifyBundle() throws {
+        let actual = try fingerprint(bundled)
+        try require(bundled.resolvingSymlinksInPath().path == bundled.path && actual == localClientHash,
+                    "Bundled client missing or changed. Rebuild the app.")
+    }
+    #endif
     let client: URL
     let port: String
     let pin: String
@@ -133,7 +143,12 @@ final class Reader {
         }
         let version = "v4.21611-636-gda509461b"
         let v = try run(["--version"])
+        #if LOCAL_CLIENT
+        try require(groups(#"(?m)^Client:\s+Iceman/HEAD/(\S+)"#,v) == [localClientVersion],
+                    "Unexpected bundled client version.")
+        #else
         try require(v.matches(#"(?<![A-Za-z0-9])v4\.21611-636-gda509461b(?:-suspect)?(?![A-Za-z0-9-])"#),"Use the Iceman client built from da509461b. Firmware is never flashed.")
+        #endif
         let hw = try command("hw version")
         for label in ["Bootrom","OS"] {
             let rows = groups("(?im)^\\s*"+label+"\\.+\\s+Iceman/master/(\\S+)",hw)
@@ -143,6 +158,9 @@ final class Reader {
     }
     private func run(_ args:[String]) throws -> String {
         if let f = fake {return try f(args)}
+        #if LOCAL_CLIENT
+        try require(client.path == Self.bundled.path && pin == localClientHash,"Unrecognized client.")
+        #endif
         try require(try Reader.fingerprint(client)==pin,"Reader client changed. Verify its origin and repeat Reader setup.")
         try require(Self.ports()==[port],"USB device list changed. Stop and inspect the connection.")
         let p = Process(), log = file("process.out")

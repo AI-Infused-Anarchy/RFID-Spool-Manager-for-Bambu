@@ -74,7 +74,11 @@ struct LibraryView:View {
                     Text("AI Infused Anarchy    /    Mac preview 2").font(.caption).foregroundStyle(.mint)
                 }
                 Spacer()
+                #if LOCAL_CLIENT
+                Text("Iceman included").font(.caption)
+                #else
                 Button("Reader setup…"){m.setup()}
+                #endif
                 Button("Connect"){m.connect()}
                 Button("Read Tag…"){m.read()}.buttonStyle(.borderedProminent)
             }.controlSize(.large).padding(18).background(Color(red:0.04,green:0.22,blue:0.20)).environment(\.colorScheme,.dark)
@@ -132,6 +136,9 @@ struct LibraryView:View {
             if CommandLine.arguments.contains("--ci-window-check") && ProcessInfo.processInfo.environment["GITHUB_ACTIONS"]=="true" {
                 DispatchQueue.main.asyncAfter(deadline:.now()+1) {
                     if NSApplication.shared.windows.contains(where:{$0.isVisible && $0.title=="RFID Spool Manager for Bambu"}) {
+                        #if LOCAL_CLIENT
+                        do { try Reader.verifyBundle() } catch { fatalError("Invalid client") }
+                        #endif
                         print("window ready")
                     }
                     NSApplication.shared.terminate(nil)

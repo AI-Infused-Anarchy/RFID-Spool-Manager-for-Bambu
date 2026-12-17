@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import Foundation
+import Darwin
+
+private let rejected = "Incomplete reader response. Keep exactly one supported tag on the reader."
+func clean(_ text: String) throws {
+    let s = text.replacingOccurrences(of:#"(?i)0:\s*Failed\s*/\s*1:\s*Success"#,with:"",options:.regularExpression)
+    try require(!s.isEmpty && !s.matches(#"(?i)\b(fail(ed|ure)?|error|aborted|timeout|timed out|partial|denied|couldn't|unable|incomplete|no tag)\b"#),rejected)
+}
+func groups(_ pattern:String,_ text:String) -> [String] {
+    guard let re = try? NSRegularExpression(pattern:pattern) else {return []}
+    return re.matches(in:text,range:NSRange(text.startIndex...,in:text)).compactMap {
+        guard let r = Range($0.range(at:1),in:text) else {return nil}
+        return String(text[r])
+    }
+}
+func checkHeader(_ data:Data, _ uid:String) throws {
+    try require(data.count==1024 && data.prefix(4).hex==uid && uid != "00000000" && uid != "FFFFFFFF" &&
+                data[4]==data.prefix(4).reduce(0,^) && data[5]==8 && data[6]==4 && data[7]==0,"Unsupported tag header or UID.")
+}
+func validateSpool(_ d:Data) throws -> Scan {
+    let s = try Scan(d)
+    try checkHeader(d,s.uid)
+    try require(s.code.matches("^GF[A-Z][0-9]{2} ") && d.field(32,16).matches("^(PLA|ABS|PETG|ASA|TPU|PC|PA|Support)[a-zA-Z0-9 +.-]*$"),"Unsupported material.")
+    for i in stride(from:54,to:1024,by:64) {
+        try require(d[i..<i+4].hex=="87878769","Unsupported spool permissions.")
+    }
+    for i in 40..<64 where i%4 != 3 {
+        try require(d[i*16..<i*16+16].contains { $0 != 0 },"Incomplete spool data.")
+    }
+    return s
+}
+func sameState(_ a:Data,_ b:Data) -> Bool {
+    guard a.count==1024 && b.count==1024 else {return false}
+    return (0..<1024).allSatisfy { i in
+        if i%64>=48 && !(54...57).contains(i%64) {return true}
+        return a[i]==b[i]
+    }
+}
+struct WritePlan {
+    let source, blank: Data
+    let profile: Scan
+    let target: String
+}
+final class Reader {
+    let client: URL
+    let port: String
+    let work: URL
+    var fake: (([String]) throws -> String)?
+    static func ports() -> [String] {
+        ((try? fm.contentsOfDirectory(atPath:"/dev")) ?? []).filter { $0.matches(#"^cu\.usbmodem[A-Za-z0-9_-]+$"#) }.map { "/dev/"+$0 }.sorted()
+    }
+    init(_ client:URL,_ port:String) {
+        self.client = client.resolvingSymlinksInPath()
+        self.port = port
+        work = fm.temporaryDirectory.appendingPathComponent("Spools-"+UUID().uuidString)
+    }
+    func file(_ name:String) -> URL {work.appendingPathComponent(name)}
+    func session<T>(_ body:() throws -> T) throws -> T {
+        try makeFolder(root)
+        let fd = open(root.appendingPathComponent("reader.lock").path,O_CREAT|O_RDWR|O_NOFOLLOW,0o600)
+        try require(fd>=0,"Reader lock unavailable.")
+        defer {close(fd)}
+        try require(flock(fd,LOCK_EX|LOCK_NB)==0,"Another reader session is active.")
+        try makeFolder(work)
+        defer {try? fm.removeItem(at:work)}
+        if fake==nil {
+            try require(client.lastPathComponent=="proxmark3" && fm.isExecutableFile(atPath:client.path),"Choose a trusted native proxmark3 executable.")
+            try require(Self.ports()==[port],"Connect one Proxmark3 Easy and refresh the USB port.")
+        }
+        let version = "v4.21611-636-gda509461b"
+        let v = try run(["--version"])
+        try require(v.contains(version),"Use the Iceman client built from da509461b. Firmware is never flashed.")
+        let hw = try command("hw version")
+        for label in ["Bootrom","OS"] {
+            let rows = groups("(?im)^\\s*"+label+"\\.+\\s+Iceman/master/(\\S+)",hw)
+            try require(rows.count==1 && [version,version+"-suspect"].contains(rows[0]) && hw.contains("AT91SAM7S512 Rev B") && hw.contains("PM3 GENERIC"),"Client, device or firmware mismatch.")
+        }
+        return try body()
+    }
+    private func run(_ args:[String]) throws -> String {
+        if let f = fake {return try f(args)}
+        let p = Process(), log = file("process.out")
+        try Data().write(to:log)
+        defer {try? fm.removeItem(at:log)}
+        let h = try FileHandle(forWritingTo:log)
+        defer {try? h.close()}
+        p.executableURL = client
+        p.arguments = ["--incognito"]+args
+        p.currentDirectoryURL = work
+        p.environment = ["HOME":work.path,"TMPDIR":work.path,"PATH":"/usr/bin:/bin:/usr/sbin:/sbin","LC_ALL":"C"]
+        p.standardInput = FileHandle.nullDevice; p.standardOutput = h; p.standardError = h
+        try p.run()
+        let limit = ProcessInfo.processInfo.systemUptime + ((args.last ?? "").hasPrefix("hf mf restore") ? 180 : 60)
+        while p.isRunning {
+            if ProcessInfo.processInfo.systemUptime > limit || h.offsetInFile > 131072 {
+                p.terminate()
+                Thread.sleep(forTimeInterval:0.2)
+                if p.isRunning {kill(p.processIdentifier,SIGKILL)}
+                p.waitUntilExit()
+                throw Problem("Reader timed out or returned excessive output.")
+            }
+            Thread.sleep(forTimeInterval:0.05)
+        }
+        p.waitUntilExit()
+        try require(p.terminationStatus==0 && h.offsetInFile<=131072,rejected)
+        let text = String(decoding:try Data(contentsOf:log),as:UTF8.self)
+        return text.replacingOccurrences(of:#"\x1B\[[0-9;]*[a-zA-Z]"#,with:"",options:.regularExpression)
+    }
+    private func command(_ cmd:String) throws -> String {try run(["-p",port,"-f","-c",cmd])}
+    private func identify() throws -> String {
+        let text = try command("hf 14a reader")
+        let list = groups(#"(?im)\bUID\s*:\s*([0-9a-f]{2}(?:[ \t]*[0-9a-f]{2}){3})(?![ \t]*[0-9a-f]{2}\b)"#,text)
+        try require(list.count==1 && text.matches(#"(?i)\bSAK\s*:\s*08\b"#),rejected)
+        return list[0].filter { !$0.isWhitespace }.uppercased()
+    }
+    private func keys(_ uid:String) throws -> Data {
+        try require(uid.matches("^[A-F0-9]{8}$"),rejected)
+        let output = file("hf-mf-"+uid+"-key.bin")
+        if fm.fileExists(atPath:output.path) {try fm.removeItem(at:output)}
+        try clean(run(["-c","hf mf keygen -u "+uid+" -d -k 4"]))
+        let data = try bounded(output,192)
+        try require(data.contains{$0 != 0},"Missing spool keys.")
+        return data
+    }
+    private func dump(_ keys:Data) throws -> Data {
+        try keys.write(to:file("current.bin"))
+        for ext in ["bin","eml","json"] {
+            let path = file("before."+ext)
+            if fm.fileExists(atPath:path.path){try fm.removeItem(at:path)}
+        }
+        try clean(command("hf mf dump --1k -k current.bin -f before"))
+        return try bounded(file("before.bin"),1024)
+    }
+    private func authenticate(_ keys:Data, blank:Bool) throws {
+        for side in (blank ? ["a"] : ["a","b"]) {
+            let lines = (0..<16).map { sector -> String in
+                let offset = (side=="a" ? 0 : 96) + sector*6
+                return "hf mf rdbl --blk \(sector*4+3) -\(side) -k "+keys[offset..<offset+6].hex
+            }
+            try (lines.joined(separator:"\n")+"\n").write(to:file("spool.cmd"),atomically:true,encoding:.ascii)
+            let text = try run(["-p",port,"-f","-s","spool.cmd"])
+            try clean(text)
+            for i in stride(from:3,to:64,by:4) {
+                let rows = groups("(?im)^[ \\t]*(?:\\[.\\][ \\t]*)?\(i)[ \\t]*\\|[ \\t]*((?:[0-9a-f]{2}[ \\t]*){16})\\|",text)
+                try require(rows.count==1,"Sector authentication failed.")
+                let row = rows[0].filter{!$0.isWhitespace}.uppercased()
+                try require(row.dropFirst(12).prefix(8)==(blank ? "FF078069":"87878769") && (!blank || row.hasSuffix("FFFFFFFFFFFF")),"Unexpected sector settings.")
+            }
+        }
+    }
+    private func blank(_ uid:String) throws -> Data {
+        let report = try command("hf mf info")
+        let markers = groups(#"(?im)Magic capabilities\.*[ \t]*([^\r\n]+)"#,report)
+        try require(markers.map{$0.trimmingCharacters(in:.whitespaces)}==["Gen 2 / CUID"],"Cannot confirm Gen 2 CUID. No write attempted.")
+        let defaults = Data(repeating:255,count:192)
+        let d = try dump(defaults)
+        try checkHeader(d,uid)
+        for i in 1..<64 {
+            let block = d[i*16..<i*16+16]
+            try require(i%4==3 ? block.dropFirst(6).prefix(4).hex=="FF078069" : block.allSatisfy{$0==0},"Blank tag required. Target contains data or has unexpected settings.")
+        }
+        try authenticate(defaults,blank:true)
+        try require(try identify()==uid,"Target changed.")
+        return d
+    }
+    func read() throws -> Data? {
+        let uid = try identify()
+        do {
+            let source = try dump(keys(uid))
+            try checkHeader(source,uid)
+            _ = try validateSpool(source)
+            try require(try identify()==uid,"Tag changed.")
+            return source
+        } catch {
+            try require(try identify()==uid,"Tag changed.")
+            _ = try blank(uid)
+            return nil
+        }
+    }
+    func prepare(_ data:Data) throws -> WritePlan {
+        let profile = try validateSpool(data)
+        _ = try keys(profile.uid)
+        let uid = try identify()
+        return try WritePlan(source:data,blank:blank(uid),profile:profile,target:uid)
+    }
+    func write(_ data:Data, confirm:(WritePlan)->Bool, backup:(WritePlan)throws->URL) throws {
+        let plan = try prepare(data)
+        try require(confirm(plan),"Canceled. Nothing written.")
+        let key = try keys(plan.profile.uid)
+        try plan.source.write(to:file("source.bin")); try key.write(to:file("source-key.bin"))
+        try require(try identify()==plan.target,"Target changed.")
+        try require(try sameState(blank(plan.target),plan.blank),"Different target. Canceled.")
+        let dir = try backup(plan)
+        func mark(_ status:String) throws {
+            try Data(status.utf8).write(to:dir.appendingPathComponent("status.txt"),options:.atomic)
+        }
+        try mark("Backup verified")
+        try require(try identify()==plan.target,"Target changed.")
+        try mark("Write pending")
+        do {
+            let result = try command("hf mf restore --1k --force -f source.bin -k source-key.bin")
+            try mark("Verifying")
+            try require(try identify()==plan.profile.uid,"UID mismatch.")
+            let actual = try dump(key)
+            try require(sameState(actual,plan.source),"Data mismatch.")
+            try authenticate(key,blank:false)
+            try require(try identify()==plan.profile.uid,"Tag changed.")
+            try clean(result)
+            try mark("Verified")
+        } catch { throw Problem("Write incomplete or unverified. Isolate this tag and retain the encrypted Recovery folder. Do not retry automatically.") }
+    }
+}

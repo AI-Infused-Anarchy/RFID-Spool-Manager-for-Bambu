@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import Foundation
+
+@main struct Tests {
+    static func fixture(_ id:UInt8, blank:Bool)->Data {
+        var d=Data(count:1024)
+        d[0]=id;d[4]=id;d[5]=8;d[6]=4
+        if !blank {
+            for (offset,text) in [(16,"A00-G1"),(24,"GFA00"),(32,"PLA Basic")] {
+                d.replaceSubrange(offset..<offset+text.utf8.count,with:text.utf8)
+            }
+            for i in 40..<64 where i%4 != 3 { d[16*i]=1 }
+        }
+        for i in stride(from:48,to:1024,by:64) {
+            for j in 0..<16 {d[i+j]=blank ? 255 : 17}
+            for j in 6...8 {d[i+j]=blank ? (j==6 ? 255 : j==7 ? 7 : 128) : 135}
+            d[i+9]=105
+        }
+        return d
+    }
+    static func main() throws {
+        let source=fixture(17,blank:false)
+        for mode in ["ok","cancel","changed","unknown","fault","read","blank","dirty","recovery"] {
+            let r=Reader(URL(fileURLWithPath:"/invalid"),"test")
+            var card=mode=="read" ? source : fixture(34,blank:true)
+            if mode=="dirty" {card[100]=1}
+            var writes=0, approved=false, backed=false, finished=false
+            r.fake={ args in
+                let uid=card.prefix(4).hex
+                switch args.last! {
+                case "--version":return "v4.21611-636-gda509461b"
+                case "hw version":return "PM3 GENERIC AT91SAM7S512 Rev B\nOS... Iceman/master/v4.21611-636-gda509461b\nBootrom... Iceman/master/v4.21611-636-gda509461b"
+                case "hf 14a reader":return "UID: "+uid+"\nSAK: 08"
+                case "hf mf info":return mode=="unknown" ? "<n/a>" : "Magic capabilities... Gen 2 / CUID"
+                case "hf mf keygen -u 11000000 -d -k 4","hf mf keygen -u 22000000 -d -k 4":
+                    try Data(repeating:17,count:192).write(to:r.file("hf-mf-"+(args.last!.contains("11000000") ? "11000000":"22000000")+"-key.bin"))
+                case "hf mf dump --1k -k current.bin -f before":
+                    if mode=="blank" && (try? Data(contentsOf:r.file("current.bin")).first)==17 {return "failed"}
+                    try card.write(to:r.file("before.bin"))
+                case "spool.cmd":
+                    var output=""
+                    for i in stride(from:3,to:64,by:4) {
+                        output += "\(i) | "+card[i*16..<i*16+16].hex+" |\n"
+                    }
+                    return output
+                case "hf mf restore --1k --force -f source.bin -k source-key.bin":
+                    precondition(approved && backed)
+                    writes+=1;card=source
+                    if mode=="fault"{card[80]=77}
+                default:fatalError("Unexpected command")
+                }
+                return "ok"
+            }
+            do {
+                try r.session {
+                    if mode=="read" || mode=="blank" {
+                        let result=try r.read()
+                        precondition(mode=="blank" ? result==nil : result==source)
+                    }else{
+                        try r.write(source,confirm:{_ in
+                            if mode=="changed"{card[0]=55}
+                            approved=mode != "cancel";return approved
+                        },backup:{_ in
+                            if mode=="recovery"{throw Problem("Simulated failure")}
+                            backed=true;return r.work
+                        })
+                    }
+                }
+                finished=true
+            }catch{if ["ok","read","blank"].contains(mode){throw error}}
+            precondition(finished==["ok","read","blank"].contains(mode))
+            precondition(writes==(["ok","fault"].contains(mode) ? 1 : 0))
+            r.fake=nil
+        }
+        print("Passed simulated read, write, verification and safety checks")
+    }
+}

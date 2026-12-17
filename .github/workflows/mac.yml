@@ -19,3 +19,12 @@ jobs:
           swiftc -swift-version 5 Catalog.swift CatalogTest.swift -o /tmp/testcatalog
           curl -fsSL --max-time 90 --max-filesize 53095954 https://codeload.github.com/queengooborg/Bambu-Lab-RFID-Library/zip/d27781108dc077a0a47cf633babe89f0593a027c -o /tmp/catalog.zip
           /tmp/testcatalog /tmp/catalog.zip
+      - name: Build and test universal package
+        run: bash macOS/build.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: macOS-universal
+          path: |
+            out/mac/RFID-Spool-Manager-macOS-universal.zip
+            out/mac/SHA256SUMS.txt
+          if-no-files-found: error

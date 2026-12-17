@@ -20,7 +20,12 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
           persist-credentials: false
-      - name: Test local app and bundled client without publishing
+      - name: Build native preview and rebuild packaged source
         run: |
           test "$(uname -m)" = "${{ matrix.cpu }}"
-          bash macOS/build-local.sh
+          bash macOS/build-local.sh --package
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: bundled-${{ matrix.cpu }}
+          path: out/bundled/RFID-Spool-Manager-macOS-preview.3-${{ matrix.cpu }}.zip
+          if-no-files-found: error

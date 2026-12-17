@@ -17,6 +17,12 @@ trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 pm=da509461b734a61994f8e430e3151e9084bf9718
 lz=ebb370ca83af193212df4dcbadcc5d87bc0de2f0
+if [[ "${1:-}" == --offline ]]; then
+  test "$(cat "$src/../vendor/architecture")" = "$cpu"
+  cp -R "$src/../vendor/pm" "$src/../vendor/lz" .
+  # Reuse the exact generated version record and skip unused Lua data products.
+  sed -i '' -e '/^proxmark3:/s/ lualibs\/pm3_cmd.lua lualibs\/mfc_default_keys.lua//' -e '/mkversion.sh .*||/s/.*/	@test -s src\/version_pm3.c/' pm/client/Makefile
+else
 git clone -q --no-checkout https://github.com/RfidResearchGroup/proxmark3.git pm
 git -C pm checkout -q --detach "$pm"
 test "$(git -C pm rev-parse HEAD)" = "$pm"
@@ -25,17 +31,20 @@ git -C pm describe --always
 git clone -q --no-checkout https://github.com/lz4/lz4.git lz
 git -C lz checkout -q --detach "$lz"
 test "$(git -C lz rev-parse HEAD)" = "$lz"
+fi
 make -C lz/lib -j3 liblz4.a
 export CPATH="$PWD/lz/lib" LIBRARY_PATH="$PWD/lz/lib"
 expected=v4.21611-636-gda509461b
 if [[ "$(uname -m)" == x86_64 ]]; then
+  if [[ "${1:-}" != --offline ]]; then
   # Use upstream unsupported-platform stubs for unrelated optional AVX modules.
   for file in pm/client/src/loclass/cipher_bs_avx{2,512}.c; do
     test "$(grep -c '^#if defined(__x86_64__)' "$file")" = 1
-    sed -i '' 's/^#if defined(__x86_64__).*/#if 0 \/\* Mac qualification: disable optional AVX backend \*\//' "$file"
+    sed -i '' 's/^#if defined(__x86_64__).*/#if 0 \/\* AI Infused Anarchy 2026-12-17: disable optional AVX backend \*\//' "$file"
   done
   git -C pm diff --stat
   test "$(git -C pm diff --name-only)" = "$(printf '%s\n' client/src/loclass/cipher_bs_avx{2,512}.c)"
+  fi
   expected="$expected-dirty"
 fi
 make -C pm -j3 client/proxmark3 PLATFORM=PM3GENERIC USE_BREW=0 SKIPQT=1 SKIPPYTHON=1 SKIPGD=1 SKIPBT=1 SKIPREADLINE=1 SKIPJANSSONSYSTEM=1 SKIPLUASYSTEM=1 SKIPWHEREAMISYSTEM=1
@@ -73,6 +82,7 @@ iconutil -c icns "$icon" -o "$res/Spool.icns"
 cp ../LICENSE "$app/Contents/Resources/"
 cp "$work/pm/LICENSE.txt" "$app/Contents/Resources/Iceman-LICENSE.txt"
 cp "$work/lz/lib/LICENSE" "$app/Contents/Resources/LZ4-LICENSE.txt"
+bash notices.sh "$work" "$res"
 swiftc -warnings-as-errors -D LOCAL_CLIENT -swift-version 5 -O -target "$cpu-apple-macos13.0" Catalog.swift Vault.swift Reader.swift App.swift Window.swift "$work/clean/Client.swift" -o "$app/Contents/MacOS/SpoolManager"
 codesign --force --sign - --options runtime "$app"
 codesign --verify --deep --strict "$app"
@@ -92,5 +102,8 @@ codesign --verify --deep --strict "$app"
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
   "$app/Contents/MacOS/SpoolManager" --ci-window-check > "$work/launch"
   grep -q 'window ready' "$work/launch"
+fi
+if [[ "${1:-}" == --package ]]; then
+  bash package-client.sh "$work" "$app" "$cpu"
 fi
 echo "Local developer build ready in $dest"

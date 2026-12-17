@@ -175,7 +175,7 @@ final class Model: ObservableObject {
                 try require(f.lastPathComponent.lowercased()=="hf-mf-"+s.uid.lowercased()+"-dump.bin","Filename UID mismatch.")
             }
             return d
-        },review)
+        }){self.review($0)}
     }
     func setup(){
         let panel=NSOpenPanel();panel.message="Choose the trusted Iceman proxmark3 executable. Use ⇧⌘G to enter its path."
@@ -214,7 +214,7 @@ final class Model: ObservableObject {
         guard !conflict(s) else {status="Blocked because the catalog contains inconsistent data for this UID.";return}
         guard let r=reader(),ask("Inspect a blank Gen 2 CUID","Experimental Mac support. Remove genuine tags. Use only one expendable blank Gen 2 CUID you own. No changes before the second confirmation.","Inspect") else{return}
         let source=s.local ? local[s.uid] : (try? Catalog.record(catalog?.archive ?? Data(),s.offset))
-        guard let data=source else{status="Source unavailable.";return}
+        guard let data=source, (try? validateSpool(data))?.uid == s.uid else{status="Source unavailable.";return}
         task("Inspecting and programming tag",{
             try r.session {
                 try r.write(data,confirm:{ plan in

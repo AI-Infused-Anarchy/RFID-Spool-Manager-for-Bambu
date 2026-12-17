@@ -35,7 +35,7 @@ jobs:
           test "$(git -C lz rev-parse HEAD)" = "$lz"
           make -C lz/lib -j3 liblz4.a
           export CPATH="$PWD/lz/lib" LIBRARY_PATH="$PWD/lz/lib"
-          make -C pm/client -j3 proxmark3 PLATFORM=PM3GENERIC USE_BREW=0 SKIPQT=1 SKIPPYTHON=1 SKIPGD=1 SKIPBT=1 SKIPREADLINE=1 SKIPJANSSONSYSTEM=1 SKIPLUASYSTEM=1 SKIPWHEREAMISYSTEM=1
+          make -C pm -j3 client/proxmark3 PLATFORM=PM3GENERIC USE_BREW=0 SKIPQT=1 SKIPPYTHON=1 SKIPGD=1 SKIPBT=1 SKIPREADLINE=1 SKIPJANSSONSYSTEM=1 SKIPLUASYSTEM=1 SKIPWHEREAMISYSTEM=1
           mkdir "$RUNNER_TEMP/clean"
           cd "$RUNNER_TEMP/clean"
           cp "$GITHUB_WORKSPACE/pm/client/proxmark3" .

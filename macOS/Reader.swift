@@ -38,6 +38,41 @@ func sameState(_ a:Data,_ b:Data) -> Bool {
         return a[i]==b[i]
     }
 }
+struct CompatibilityReport {
+    let uid: String
+    private let baseline: Data
+    init(uid: String, verified: Data) {
+        self.uid = uid
+        var masked = verified
+        for i in stride(from:48,to:masked.count-15,by:64) {
+            masked.resetBytes(in:i..<i+6)
+            masked.resetBytes(in:i+10..<i+16)
+        }
+        baseline = masked
+    }
+    var summary: String {
+        """
+        Programming verified • UID \(uid) matched
+        64 blocks (1,024 bytes) read back
+        Data and Block 0 matched. Key bytes excluded.
+        Authentication passed in all 16 sectors.
+        Stored access settings matched in all 16 sectors.
+
+        Block 0 write protection • Untested
+        Reprogramming • Untested on this blank tag
+        AMS 1 / AMS 2 • Recognition unknown
+
+        Some tags can become unreadable in an AMS. Reset cannot repair Block 0. If testing, use Read Tag again before quitting to compare the same chip.
+        """
+    }
+    func comparison(_ data: Data) -> String {
+        guard data.count == 1024 else {return "Incomplete scan. Comparison unavailable."}
+        if !data.prefix(4).elementsEqual(baseline.prefix(4)) {return "Different UID from the last write. Cannot establish chip identity."}
+        if !data.prefix(16).elementsEqual(baseline.prefix(16)) {return "Block 0 differs from the last write. Keep the tag separate."}
+        return sameState(data,baseline) ? "Block 0, data and permissions match the last write this session. This does not prove future protection." : "Data or permissions differ from the last write. Keep the tag separate."
+    }
+}
+
 struct WritePlan {
     let source, blank: Data
     let profile: Scan

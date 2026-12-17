@@ -151,9 +151,11 @@ final class Model: ObservableObject {
             } catch {status=Task.isCancelled ? "Sync canceled." : "Could not verify the catalog. Previous data unchanged."}
         }
     }
-    func review(_ data:Data) {
+    private var lastWrite: CompatibilityReport?
+    func review(_ data:Data, live:Bool = false) {
         guard let s=try? validateSpool(data) else {status="Incomplete or incompatible spool backup.";return}
-        let message=s.summary+"\n\nDisplay metadata only. Tag signature unverified. Saving encrypts a local copy using your Mac’s Keychain."
+        let comparison = live ? lastWrite.map { $0.comparison(data)+"\n\n" } ?? "" : ""
+        let message=comparison+s.summary+"\n\nDisplay metadata only. Tag signature unverified. Saving encrypts a local copy using your Mac’s Keychain."
         guard ask("Review spool",message,"Save to library") else {status="Review closed. Nothing saved.";return}
         task("Saving scan",{try Vault().saveScan(data)}){ _ in
             self.local[s.uid]=data;self.search="";self.material="All materials";self.scope=2;self.refresh()
@@ -204,7 +206,7 @@ final class Model: ObservableObject {
     func read(){
         guard let r=reader(),ask("Read one spool","Place a single spool tag flat on the reader and keep it still. No data will be written.","Read") else{return}
         task("Reading tag",{try r.session{try r.read()}}){ d in
-            if let d=d { self.status="Scan complete";self.review(d) }
+            if let d=d { self.status="Scan complete";self.review(d,live:true) }
             else {self.status="Blank Gen 2 CUID verified • No profile to save."}
         }
     }
@@ -218,12 +220,21 @@ final class Model: ObservableObject {
                 try r.write(data,confirm:{ plan in
                     DispatchQueue.main.sync {
                         let phrase="WRITE "+plan.target
-                        let warning="I confirm this is my expendable blank Gen 2 CUID. All tag contents and UID will change. Interruption can ruin the tag. Keep it still until readback ends. An encrypted recovery copy will be saved first. No automatic rollback.\n\nType "+phrase+" to proceed."
+                        let warning="I confirm this is my expendable blank Gen 2 CUID. All tag contents and UID will change. Interruption can ruin the tag. Keep it still until readback ends. Some AMS units can damage Block 0 on susceptible tags. Reset cannot repair it. An encrypted recovery copy will be saved first. No automatic rollback.\n\nType "+phrase+" to proceed."
                         return ask("Write to "+plan.target+"?",(s.local ? "Local copy" : "Pinned GitHub scan")+"\n"+s.material+" • "+s.color+"\n"+plan.profile.summary+"\n\n"+warning,"Write & verify",phrase:phrase)
                     }
                 },backup:{try Vault().recovery($0.blank,$0.source)})
             }
-        }){ _ in self.status="Verified UID, data, permissions and sector authentication. Check filament suitability before printing." }
+        }){ _ in
+            let report=CompatibilityReport(uid:s.uid,verified:data)
+            self.lastWrite=report
+            self.status="Write verified. Check filament suitability before printing."
+            let alert=NSAlert()
+            alert.messageText="RFID compatibility report"
+            alert.informativeText=report.summary
+            alert.addButton(withTitle:"Done")
+            alert.runModal()
+        }
     }
 }
 

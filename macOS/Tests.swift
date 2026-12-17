@@ -23,6 +23,19 @@ import CryptoKit
         try makeFolder(root)
         defer {try? fm.removeItem(at:root)}
         var source=fixture(17,blank:false)
+        let report=CompatibilityReport(uid:"11000000",verified:source)
+        precondition(report.summary.contains("write protection • Untested"))
+        precondition(report.comparison(source).contains("match the last write"))
+        var changed=source
+        changed[48] ^= 1
+        precondition(report.comparison(changed).contains("match the last write"))
+        changed[54] ^= 1
+        precondition(report.comparison(changed).contains("permissions differ"))
+        changed[5] ^= 1
+        precondition(report.comparison(changed).contains("Block 0 differs"))
+        changed[0] ^= 1
+        precondition(report.comparison(changed).contains("Different UID"))
+        precondition(report.comparison(Data()).contains("unavailable"))
         source[41*16]=0
         _ = try validateSpool(source)
         var incomplete=source

@@ -77,6 +77,12 @@ struct Catalog {
         try require(count==1024,"Invalid record size.")
         return Data(output.prefix(1024))
     }
+    func writeIssue(_ scan:Scan) -> String? {
+        do {
+            _ = try validateSpool(Self.record(archive,scan.offset))
+            return nil
+        } catch {return error.localizedDescription}
+    }
     init(_ data: Data) throws {
         try require(data.count==53095954 && data.digest==Self.hash,"Catalog integrity check failed. Previous catalog preserved.")
         let end = data.count - 22 - 40

@@ -20,6 +20,30 @@ import CryptoKit
         return d
     }
     static func main() throws {
+        var blue=fixture(17,blank:false)
+        blue[80]=10
+        var older=fixture(18,blank:false)
+        older[80]=20
+        older[22]=48
+        let first=try Scan(blue,material:"PLA Basic",color:"Blue")
+        let second=try Scan(older,material:"PLA Basic",color:"Blue")
+        let model=Model()
+        model.all=[Item(id:first.group,scans:[first,second])]
+        for term in ["  #140000 ","140000",second.code.lowercased(),second.uid] {
+            model.search=term
+            precondition(model.current?.id==second.id && model.group?.scans.count==1)
+        }
+        model.search=first.code
+        precondition(model.current?.id==first.id && model.group?.scans.count==1)
+        model.search="blue"
+        precondition(model.group?.scans.count==2)
+        model.pick=second.id
+        model.stars=[first.group]
+        model.scope=1
+        precondition(model.current?.id==second.id)
+        model.search="no matches"
+        precondition(model.current==nil && model.items.isEmpty)
+        print("Passed catalog search and favorite selection checks")
         let hardware="  Firmware.................. PM3 GENERIC\r\n  --= uC: AT91SAM7S512 Rev A\r\n OS... Iceman/master/v4.21611-636-gda509461b-suspect 2026\r\n Bootrom... Iceman/master/v4.21611-636-gda509461b 2026\r\n"
         let revB=hardware.replacingOccurrences(of:"Rev A",with:"Rev B")
         try require(try verifiedProcessor(hardware)=="AT91SAM7S512 Rev A","Rev A rejected")

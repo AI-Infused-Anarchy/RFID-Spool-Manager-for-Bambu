@@ -7,7 +7,9 @@ import Foundation
         var count=0
         for scan in index.scans {
             let data=try Catalog.record(index.archive,scan.offset)
-            if (try? validateSpool(data)) != nil {count += 1}
+            let valid=(try? validateSpool(data)) != nil
+            precondition(valid == (index.writeIssue(scan) == nil))
+            if valid {count += 1}
         }
         print("Validated",index.scans.count,"scans,",count,"structural matches,",index.conflicting.count,"conflicting UIDs")
         precondition(index.scans.count==9572 && count==9528 && index.conflicting.count==1)

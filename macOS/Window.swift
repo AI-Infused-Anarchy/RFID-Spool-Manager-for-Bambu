@@ -58,7 +58,11 @@ struct Inspector: View {
                 }
                 Divider()
                 Text("Tag signatures and actual filament are unverified. Writing requires an expendable blank Gen 2 CUID.").font(.callout).foregroundStyle(.secondary)
-                Button{m.write(s)}label:{Label("Write Tag…",systemImage:"wave.3.right").frame(maxWidth:.infinity)}.controlSize(.large).buttonStyle(.borderedProminent).disabled(m.conflict(s))
+                if let issue=m.writeIssue(s) {
+                    Text("Writing unavailable. "+issue).foregroundStyle(.orange)
+                } else {
+                    Button{m.write(s)}label:{Label("Write Tag…",systemImage:"wave.3.right").frame(maxWidth:.infinity)}.controlSize(.large).buttonStyle(.borderedProminent).disabled(m.conflict(s))
+                }
             }.padding(22)
         }
     }
@@ -111,11 +115,11 @@ struct LibraryView:View {
                                 }
                                 Spacer()
                                 if m.stars.contains(item.first.group){Image(systemName:"star.fill").foregroundStyle(.orange)}
-                                Text(item.first.local ? "Local":"\(item.scans.count) scans").font(.caption)
+                                Text(item.first.local ? "Local":item.scans.count==1 ? "1 scan":"\(item.scans.count) scans").font(.caption)
                             }.padding(.vertical,5).tag(item.id)
                         }.listStyle(.inset)
                     }
-                    HStack{Text("\(m.items.count) profiles");Spacer();Link("Buy Me a Coffee ↗",destination:URL(string:"https://buymeacoffee.com/ai_infused_anarchy")!)}.font(.callout)
+                    HStack{Text(m.items.count==1 ? "1 profile":"\(m.items.count) profiles");Spacer();Link("Buy Me a Coffee ↗",destination:URL(string:"https://buymeacoffee.com/ai_infused_anarchy")!)}.font(.callout)
                 }.padding(18)
                 Divider()
                 Group{

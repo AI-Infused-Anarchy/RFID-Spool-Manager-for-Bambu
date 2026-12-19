@@ -9,6 +9,17 @@ struct Item: Identifiable {
     let id: String
     let scans: [Scan]
     var first: Scan { scans[0] }
+    func matching(_ term:String) -> Item? {
+        if term.isEmpty || first.group.lowercased().contains(term) {return self}
+        let matches=scans.filter {
+            ($0.uid+" "+$0.code+" #"+$0.rgb+" "+$0.material+" "+$0.color).lowercased().contains(term)
+        }
+        guard !matches.isEmpty else {return nil}
+        let exact=matches.filter {
+            $0.uid.lowercased()==term || $0.code.lowercased()==term || $0.rgb.lowercased()==term || "#"+$0.rgb.lowercased()==term
+        }
+        return Item(id:id,scans:exact.isEmpty ? matches : exact)
+    }
 }
 extension Scan {
     var tint: Color {
@@ -41,6 +52,7 @@ final class Model: ObservableObject {
     @Published var syncJob: Task<Void,Never>?
     func duplicate(_ s:Scan)->Bool { catalog?.repeated.contains(s.uid)==true }
     func conflict(_ s:Scan)->Bool { catalog?.conflicting.contains(s.uid)==true }
+    func writeIssue(_ s:Scan)->String? { s.local ? nil : catalog?.writeIssue(s) }
     @Published var status = "Sync GitHub to load the filament catalog, or inspect a local backup."
     static var running = false
     @Published var busy = false { didSet { Model.running = busy } }
@@ -56,7 +68,7 @@ final class Model: ObservableObject {
     @Published var ports = Reader.ports()
     private var catalog: Catalog?
     private var local = [String:Data]()
-    private var all = [Item]()
+    var all = [Item]()
     var group: Item? {items.first{$0.id==selected}}
     var current: Scan? {group?.scans.first{$0.id==pick} ?? group?.first}
     func task<T>(_ label:String,_ run:@escaping () throws->T,_ done:@escaping (T)->Void) {
@@ -84,12 +96,19 @@ final class Model: ObservableObject {
             if let other=names[key], other.group != s.group {ambiguous.insert(key)}
             names[key]=s
         }
+        var resolved=[String:Set<String>]()
         for data in local.values {
             if let raw=try? Scan(data) {
                 let label = ambiguous.contains(raw.code+raw.rgb) ? nil : names[raw.code+raw.rgb]
                 var s=(try? Scan(data,material:label?.material,color:label?.color)) ?? raw
+                if stars.contains(raw.group) {resolved[raw.group,default:[]].insert(s.group)}
                 s.local=true; scans.append(s)
             }
+        }
+        let favorites=stars.subtracting(resolved.keys).union(resolved.values.joined())
+        if favorites != stars {
+            stars=favorites
+            UserDefaults.standard.set(Array(stars),forKey:"favoriteProfiles")
         }
         all=Dictionary(grouping:scans,by:{($0.local ? "L/":"G/")+$0.group}).map { key,list in
             Item(id:key,scans:list.sorted{($0.produced,$0.id)>($1.produced,$1.id)})
@@ -99,16 +118,14 @@ final class Model: ObservableObject {
     }
     func filter(){
         let term=search.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
-        items=all.filter{ row in
+        items=all.compactMap{ row in
             let s=row.first
             guard (scope==0 || (scope==1 && stars.contains(s.group)) || (scope==2 && s.local)),
-                  material=="All materials" || material==s.material else {return false}
-            return term.isEmpty || s.group.lowercased().contains(term) || row.scans.contains {
-                ($0.uid+" "+$0.code+" #"+$0.rgb+" "+$0.material+" "+$0.color).lowercased().contains(term)
-            }
+                  material=="All materials" || material==s.material else {return nil}
+            return row.matching(term)
         }
         if group==nil {selected=items.first?.id}
-        pick = term.isEmpty ? nil : group?.scans.first{$0.uid.lowercased()==term}?.id
+        if pick != current?.id {pick=current?.id}
     }
     func star(_ s:Scan){
         if !stars.insert(s.group).inserted {stars.remove(s.group)}
@@ -118,20 +135,24 @@ final class Model: ObservableObject {
         task("Loading library",{
             var saved=[String:Data]()
             let folder=root.appendingPathComponent("Library")
-            var unreadable=0
-            if fm.fileExists(atPath:folder.path) {
+            let catalog=try? Catalog(bounded(cache,53095954))
+            guard fm.fileExists(atPath:folder.path) else {return (saved,catalog,"")}
+            do {
+                let files=try fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil).filter{$0.pathExtension=="spool"}
+                guard !files.isEmpty else {return (saved,catalog,"")}
                 let v=try Vault()
-                let files=try fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil)
-                for f in files.prefix(10000) where f.pathExtension=="spool" {
+                for f in files.prefix(10000) {
                     if let d=try? v.open(f,size:1024),let s=try? validateSpool(d),f.lastPathComponent==s.uid+".spool" {saved[s.uid]=d}
-                    else {unreadable+=1}
                 }
+                let missing=files.count-saved.count
+                return (saved,catalog,missing>0 ? " \(missing) saved scans unavailable." : "")
+            } catch {
+                return (saved,catalog," "+((error as? Problem)?.message ?? "Cannot open the local library. Check file access."))
             }
-            return (saved,try? Catalog(bounded(cache,53095954)),unreadable)
         }){ value in
             self.local=value.0; self.catalog=value.1; self.refresh()
             self.status=value.1==nil ? "Sync GitHub to load profiles, or open a local backup." : "Loaded verified catalog from this Mac."
-            if value.2>0 {self.status+=" \(value.2) saved scans unavailable."}
+            self.status+=value.2
         }
     }
     func sync(){

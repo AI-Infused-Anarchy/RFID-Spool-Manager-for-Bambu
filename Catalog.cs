@@ -1,4 +1,4 @@
-﻿// Copyright (C) 2026 AI Infused Anarchy
+// Copyright (C) 2026 AI Infused Anarchy
 // SPDX-License-Identifier: GPL-3.0-only
 using System;
 using System.IO;
@@ -85,15 +85,53 @@ partial class Catalog {
     static string Fetch(string url,int limit){
         return new UTF8Encoding(false,true).GetString(FetchBytes(url,limit));
     }
+    internal class DownloadFailure:Exception {
+        internal readonly int Code;
+        internal DownloadFailure(string reason,int code=0):base(reason){Code=code;}
+    }
+    const int TimeoutSeconds=12;
+    internal static string NetworkReason(WebExceptionStatus status,int code){
+        if(code!=0){
+            string advice=code==404?"File unavailable at the pinned revision.":
+                code==429?"Request limit reached.":code==403?"Access denied.":
+                code>=500?"Remote service error.":code>=300 && code<400?"Redirect refused.":"Request refused.";
+            return "HTTP "+code+" — "+advice;
+        }
+        switch(status){
+            case WebExceptionStatus.Timeout:return "Request timed out ("+TimeoutSeconds+" s limit).";
+            case WebExceptionStatus.NameResolutionFailure:return "DNS lookup failed.";
+            case WebExceptionStatus.ProxyNameResolutionFailure:return "Proxy DNS lookup failed.";
+            case WebExceptionStatus.TrustFailure:return "Certificate validation failed.";
+            case WebExceptionStatus.SecureChannelFailure:return "Secure TLS connection failed.";
+            case WebExceptionStatus.ConnectFailure:return "Connection failed. Check network access.";
+            default:return "Network error ("+status+").";
+        }
+    }
     static byte[] FetchBytes(string url,int limit){
+        string host=new Uri(url).Host;
+        try{return RequestBytes(url,limit);}
+        catch(WebException ex){
+            using(var response=ex.Response){
+                var http=response as HttpWebResponse;
+                int code=http==null?0:(int)http.StatusCode;
+                throw new DownloadFailure(host+" — "+NetworkReason(ex.Status,code),code);
+            }
+        }catch(InvalidDataException){throw new DownloadFailure(host+" — Unexpected response size or status.");}
+        catch(IOException){throw new DownloadFailure(host+" — Download interrupted while reading the response.");}
+    }
+    static byte[] RequestBytes(string url,int limit){
         ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
         var request=(HttpWebRequest)WebRequest.Create(url);
         request.UserAgent="SpoolManager/0.1"; request.AllowAutoRedirect=false;
-        request.Timeout=request.ReadWriteTimeout=12000;
+        request.Timeout=request.ReadWriteTimeout=TimeoutSeconds*1000;
         using(var response=(HttpWebResponse)request.GetResponse())
         using(var stream=response.GetResponseStream())
         using(var r=new BinaryReader(stream)){
-            if(response.StatusCode!=HttpStatusCode.OK || response.ContentLength>limit) throw new InvalidDataException();
+            if(response.StatusCode!=HttpStatusCode.OK){
+                int code=(int)response.StatusCode;
+                throw new DownloadFailure(request.RequestUri.Host+" — "+NetworkReason(WebExceptionStatus.ProtocolError,code),code);
+            }
+            if(response.ContentLength>limit) throw new InvalidDataException();
             var bytes=r.ReadBytes(limit+1);
             if(bytes.Length>limit) throw new InvalidDataException();
             return bytes;

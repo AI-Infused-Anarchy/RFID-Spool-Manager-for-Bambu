@@ -1,4 +1,4 @@
-﻿// Copyright (C) 2026 AI Infused Anarchy
+// Copyright (C) 2026 AI Infused Anarchy
 // SPDX-License-Identifier: GPL-3.0-only
 using System;
 using System.Collections.Generic;
@@ -15,7 +15,7 @@ partial class Reader {
     public sealed class Record {
         public string Id,Prior,Uid,Label,Color;
         public DateTime At;
-        public bool Complete,Matched,FromBlank,Reset;
+        public bool Complete,Matched,FromBlank,Reset,Imported,UsesImport;
         internal string Before,After,Chain;
         public int Generation;
     }
@@ -31,6 +31,19 @@ partial class Reader {
             using(var hash=SHA256.Create())return Convert.ToBase64String(hash.ComputeHash(state));
         }finally{Array.Clear(state,0,state.Length);}
     }
+    internal static Record ReuseEvidence(string root,List<Profile> catalog,byte[] live,byte[] auth,string uid){
+        string unused;
+        return ReuseEvidence(root,catalog,live,auth,uid,out unused);
+    }
+    internal static Record ReuseEvidence(string root,List<Profile> catalog,byte[] live,byte[] auth,string uid,out string comparison){
+        var local=History(root,catalog,live,auth);
+        var restored=History(Path.Combine(Path.GetDirectoryName(root),"ImportedHistory"),catalog,live,auth);
+        foreach(var job in restored)job.Imported=true;
+        // Validate a single timeline so a later reset or rewrite in either store retires older data.
+        var evidence=PriorVerifiedWrite(local.Concat(restored).ToList(),uid);
+        comparison=MainApp.CompareHistory(uid,local,restored,true);
+        return evidence;
+    }
     static Record PriorVerifiedWrite(List<Record> records,string uid){
         var stop=new Failure("Programming history contains conflicting or disconnected writes. Open History to review earlier jobs. Keep all recovery files.");
         var incomplete=records.Count(x=>!x.Complete);
@@ -40,6 +53,8 @@ partial class Reader {
         var roots=new HashSet<string>();
         foreach(var row in records.OrderBy(x=>x.At.ToUniversalTime())){
             if(!used.Add(row.Id))throw stop;
+            var link=(row.Imported?"I":"L")+row.Id+":"+row.At.ToUniversalTime().Ticks+":"+row.Before+":"+row.After;
+            row.UsesImport=row.Imported;
             if(row.Reset){
                 Record last;
                 if(active.TryGetValue(row.Prior,out last)){
@@ -53,19 +68,21 @@ partial class Reader {
             if(row.FromBlank){
                 if(!roots.Add(row.Prior)||active.ContainsKey(row.Prior))throw stop;
                 row.Generation=1;
-                row.Chain=row.Id;
+                row.Chain=link;
             }else{
                 Record prior;
                 if(!active.TryGetValue(row.Prior,out prior)||prior.After!=row.Before||
                     prior.At.ToUniversalTime()>=row.At.ToUniversalTime())throw stop;
                 active.Remove(row.Prior);
                 row.Generation=prior.Generation+1;
-                row.Chain=prior.Chain+"/"+row.Id;
+                row.UsesImport|=prior.UsesImport;
+                using(var hash=SHA256.Create())
+                    row.Chain=Convert.ToBase64String(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(prior.Chain+"|"+link)));
             }
             active.Add(row.Uid,row);
         }
         if(!records.Any(x=>!x.Reset&&x.Uid==uid))
-            throw new Failure("The reader could not confirm Gen 2 capability and there is no verified app write for this UID. A saved scan cannot establish that the chip is rewritable. Use a confirmed blank CUID or a tag with verified app history.");
+            throw new Failure("The reader could not confirm Gen 2 capability. There is no verified app write for this UID in local or restored history. A saved scan alone cannot identify a reusable chip.");
         Record latest;
         if(!active.TryGetValue(uid,out latest))
             throw new Failure("A later reset or rewrite retired this UID. The previous write cannot verify the current tag.");
@@ -78,7 +95,9 @@ partial class Reader {
     }
     public static List<Record> History(string root,List<Profile> profiles,byte[] live=null,byte[] auth=null){
         var rows=new List<Record>();
-        if(!Directory.Exists(root))return rows;
+        try{File.GetAttributes(root);}
+        catch(DirectoryNotFoundException){return rows;}
+        catch(FileNotFoundException){return rows;}
         if(!Regular(root))throw new Failure("Recovery folder is redirected.");
         foreach(var dir in Directory.EnumerateDirectories(root).Where(d=>Regex.IsMatch(Path.GetFileName(d),@"\A[0-9a-f]{32}\z")).Take(1001)){
             if(rows.Count>=1000)throw new Failure("Too many recovery folders to inspect safely.");
@@ -140,13 +159,47 @@ partial class Reader {
 }
 
 partial class MainApp {
+    // Per-store comparisons are informational. Inspection validates the full timeline separately.
+    internal static string CompareHistory(string uid,List<Reader.Record> local,List<Reader.Record> imported,bool checkedChain=false){
+        var lines=new List<string>();
+        var states=new List<string>();
+        for(int index=0;index<2;index++){
+            var rows=index==0?local:imported;
+            string label=index==0?"Local":"Imported";
+            if(rows==null){lines.Add(label+" · History unavailable");continue;}
+            var jobs=rows.Where(x=>x.Complete && (x.Uid==uid||x.Prior==uid))
+                .OrderByDescending(x=>x.At.ToUniversalTime()).ToList();
+            int missing=rows.Count(x=>!x.Complete);
+            string result="No record for this UID";
+            if(jobs.Count>0){
+                var last=jobs[0];
+                bool retired=last.Reset||last.Uid!=uid;
+                bool ambiguous=jobs.Skip(1).Any(x=>x.At.ToUniversalTime()==last.At.ToUniversalTime());
+                result=ambiguous?"Conflicting records":retired?"Reset or rewritten since this UID was used":
+                    last.Matched?"Data and permissions match":"Scan differs from record";
+                if(!ambiguous)states.Add(retired?"retired":last.After);
+                result+=" · "+last.At.ToString("yyyy-MM-dd HH:mm");
+            }
+            lines.Add(label+" · "+result+(missing>0?"\n"+label+" · "+missing+" incomplete or unreadable job(s), possibly unrelated":""));
+        }
+        if(checkedChain)lines.Add("The current scan matches the latest entry in the combined history.");
+        else{
+            if(states.Distinct().Count()>1)lines.Add("Conflicting histories. Keep the tag separate and check the original records.");
+            lines.Add("Matching data cannot identify the physical chip. Reuse requires separate inspection and physical identification.");
+        }
+        return string.Join("\n",lines);
+    }
+    static List<Reader.Record> ReviewRecords(string folder,List<Profile> catalog,byte[] data,byte[] secret){
+        try{return Reader.History(folder,catalog,data,secret);}
+        catch{return null;}
+    }
     string HistoryMessage(SpoolRead read,List<Profile> catalog){
         var data=read.CopyData();
         var secret=read.CopyKeys();
         try{
-            var matches=Reader.History(Path.Combine(Path.GetDirectoryName(cache),"Recovery"),catalog,data,secret).Where(x=>x.Matched).ToList();
-            if(matches.Count==0)return "No matching app write. Scans saved from a reader do not establish CUID identity.";
-            return matches.Count+" matching write(s). Latest "+matches[0].At.ToString("yyyy-MM-dd HH:mm")+". This identifies content only.";
+            var folder=Path.GetDirectoryName(cache);
+            return CompareHistory(read.Profile.UID,ReviewRecords(Path.Combine(folder,"Recovery"),catalog,data,secret),
+                ReviewRecords(Path.Combine(folder,"ImportedHistory"),catalog,data,secret));
         }catch{return "Write history could not be checked.";}
         finally{Array.Clear(data,0,data.Length);Array.Clear(secret,0,secret.Length);}
     }
@@ -159,6 +212,14 @@ partial class MainApp {
             if(records.Count==0)panel.Children.Add(Copy("No write records yet."));
             foreach(var r in records){
                 panel.Children.Add(Card(r.Label,r.Complete?r.At.ToString("yyyy-MM-dd HH:mm")+"    ·    16 sectors verified\nUID    "+r.Prior+"  →  "+r.Uid+"\nJob    "+r.Id.Substring(0,8):"Job "+r.Id.Substring(0,8)+"    ·    Cannot be used for identification",r.Color));
+            }
+            var imported=Reader.History(Path.Combine(Path.GetDirectoryName(cache),"ImportedHistory"),items);
+            if(imported.Count>0){
+                panel.Children.Add(Copy("Imported history",21));
+                panel.Children.Add(Copy("Restored jobs are checked alongside local jobs during inspection. You must independently recognize the physical chip."));
+                foreach(var r in imported)panel.Children.Add(Card(r.Label,
+                    (r.Complete?r.At.ToString("yyyy-MM-dd HH:mm")+"   ·   "+r.Prior+" → "+r.Uid:"Incomplete or unreadable")+
+                    "\nImported job   "+r.Id.Substring(0,8),r.Color));
             }
             new Window{Title="Programming history",Owner=window,Width=540,Height=560,WindowStartupLocation=WindowStartupLocation.CenterOwner,
                 Background=new SolidColorBrush(Color.FromRgb(242,247,245)),Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}}.ShowDialog();

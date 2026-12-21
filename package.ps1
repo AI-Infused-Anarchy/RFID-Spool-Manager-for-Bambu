@@ -1,7 +1,8 @@
-﻿$ErrorActionPreference='Stop'
+$ErrorActionPreference='Stop'
 & ./build.ps1 -TestBuild
-& ./out/release/SpoolManager.Tests.exe --test | Out-Null
-if($LASTEXITCODE -ne 0){throw 'Synthetic tests failed'}
+$tests=Start-Process -FilePath (Resolve-Path out/release/SpoolManager.Tests.exe) -ArgumentList '--test' -WorkingDirectory (Get-Location).Path -WindowStyle Hidden -Wait -PassThru
+if($tests.ExitCode -ne 0){throw 'Synthetic tests failed'}
+"PASS - Offline simulator, backup, restore and WPF tests"
 & ./build.ps1 -Portable
 & ./check.ps1 -Executable out/release/RFIDSpoolManagerForBambu.exe
 $version=(Get-Item out/release/RFIDSpoolManagerForBambu.exe).VersionInfo.ProductVersion
@@ -11,7 +12,7 @@ $dir=New-Item -ItemType Directory -Path ("out/package-"+[guid]::NewGuid().ToStri
 $sourceName="RFIDSpoolManagerForBambu-$version-source.zip"
 $sourceZip="out/$sourceName"
 $docs=@('LICENSE','QUICKSTART.txt','THIRD_PARTY_NOTICES.md','PRIVACY.md','CODE_SIGNING.md','SECURITY.md','CHANGELOG.md','README.md')
-$source=$docs+@('.github/workflows/build.yml','.gitignore','build.ps1','package.ps1','check.ps1','make-icon.ps1','spool.ico','Main.xaml','Main.cs','Catalog.cs','Details.cs','Swatches.cs','Reader.cs','Library.cs','Scan.cs','Write.cs','WriteUI.cs','History.cs','Setup.cs','WriteTests.cs')
+$source=$docs+@('.github/workflows/build.yml','.gitignore','build.ps1','package.ps1','check.ps1','make-icon.ps1','spool.ico','Main.xaml','Main.cs','Catalog.cs','Details.cs','Swatches.cs','Reader.cs','Library.cs','Scan.cs','Write.cs','WriteUI.cs','History.cs','Setup.cs','BackupEnvelope.cs','Transfer.cs','BackupUI.cs','Daily.cs','ReaderErrors.cs','WriteTests.cs')
 $archive=[IO.Compression.ZipArchive]::new([IO.File]::Create((Join-Path $PWD $sourceZip)),[IO.Compression.ZipArchiveMode]::Create)
 try{
     foreach($item in $source){

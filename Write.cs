@@ -1,4 +1,4 @@
-﻿// Copyright (C) 2026 AI Infused Anarchy
+// Copyright (C) 2026 AI Infused Anarchy
 // SPDX-License-Identifier: GPL-3.0-only
 using System;
 using System.Linq;
@@ -38,6 +38,7 @@ partial class Reader {
         public Profile Previous,Source;
         public bool Reuse,Reset;
         public Record PriorWrite;
+        public string ResetHistory;
         public bool PhysicalMatch;
     }
     static string Hex(byte[] b,int i,int n){return BitConverter.ToString(b,i,n).Replace("-","");}
@@ -92,6 +93,49 @@ partial class Reader {
         }
         string PathFor(string name){return Path.Combine(folder,name);}
         public Func<Step,string,string> Simulation=null;
+        enum Stage { Capability,Snapshot,History,Authentication }
+        // This method can only perform the initial, read-only inspection.
+        // Neither confirmation nor the post-confirmation recheck is retried.
+        byte[] InspectTarget(Plan plan,List<Profile> catalog,string rootForInspection,out byte[] current,out bool detected){
+            report("Identifying target…");
+            originalUid=plan.Uid=InspectIdentity(()=>Call(Step.Identify),token,report);
+            if(plan.Reuse && !plan.Reset && plan.Uid==plan.Source.UID)
+                throw new Failure("Source and target already have the same UID. Refusing to overwrite.");
+            report("Preparing inspection…");
+            current=plan.Reuse?Derive(plan.Uid):Defaults();
+            Stage stage=Stage.Capability;
+            bool? initial=null;
+            for(int attempt=1;;attempt++){
+                token.ThrowIfCancellationRequested();
+                byte[] data=null;
+                try{
+                    stage=Stage.Capability;report("Checking tag type…");
+                    detected=CheckTarget(plan.Uid,plan.Reuse,current);
+                    if(initial.HasValue && initial.Value!=detected)throw new Failure("Tag capability changed during inspection.");
+                    initial=detected;
+                    stage=Stage.Snapshot;report("Reading target…");
+                    data=Snapshot(current,plan.Uid);
+                    if(plan.Reuse){
+                        using(var old=new SpoolRead(port,(byte[])data.Clone(),(byte[])current.Clone(),plan.Uid,catalog))
+                            plan.Previous=old.Profile;
+                    }else Blank(data);
+                    if(!detected){
+                        stage=Stage.History;report("Checking history…");
+                        plan.PriorWrite=ReuseEvidence(rootForInspection,catalog,data,current,plan.Uid,out plan.ResetHistory);
+                    }
+                    stage=Stage.Authentication;report("Checking access…");
+                    Authenticate(current,plan.Reuse?"87878769":"FF078069",plan.Reuse);
+                    return data;
+                }catch(Failure failure){
+                    if(data!=null)Array.Clear(data,0,data.Length);
+                    var ex=failure as ClientExit;
+                    if(attempt>1)throw new Failure("Inspection stopped after one read-only retry. "+failure.Message);
+                    if(ex==null || !ex.Retryable || (stage!=Stage.Capability && stage!=Stage.Snapshot))throw;
+                    report("Inspection retry 2/2…");
+                    Pause(token);
+                }
+            }
+        }
         string Call(Step step){return Simulation==null?Run(port,token,step,folder):Simulation(step,null);}
         string Batch(IEnumerable<string> commands){
             string script=PathFor("spool.cmd");
@@ -109,7 +153,11 @@ partial class Reader {
             if(Identify(Call(Step.Identify))!=uid)throw new Failure("Target changed. Stop and inspect it.");
             string result=reuse?Batch(new[]{"hf mf info -b -k "+Key(keys,0,true)}):Call(Step.Inspect);
             bool known=Capable(result);
-            if(!known && !(reuse && LockedReport(result)))throw new Failure("Unknown or conflicting reader response. Target rejected.");
+            if(!known && !(reuse && LockedReport(result))){
+                int fields=Regex.Matches(result,"Magic capabilities",RegexOptions.IgnoreCase).Count;
+                string detail=fields==0?"No usable capability field.":fields>1?"Multiple capability fields.":"Unsupported capability response.";
+                throw new Failure("Target rejected. "+detail+" Check tag placement and use Check reader.");
+            }
             if(Identify(Call(Step.Identify))!=uid)throw new Failure("Target changed.");
             return known;
         }
@@ -165,12 +213,12 @@ partial class Reader {
             byte[] next=reset?Defaults():old;
             string before=reset?"FF078069":"87878769";
             string stage="Sector "+sector+(reset?" reset":" unlock");
-            for(int attempt=1;attempt<=2;attempt++){
+            {
                 var row=Trailer(sector,old,!reset);
                 if(Hex(row,6,4)!=before || (reset && Hex(row,10,6)!=Key(old,sector,true)))throw new Failure("Unexpected sector state.");
                 string value=Key(next,sector,false)+"FF078069"+Key(next,sector,true);
                 if(Identify(Call(Step.Identify))!=originalUid)throw new Failure("Tag changed before reset.");
-                Log(stage+" pending "+attempt);
+                Log(stage+" pending 1");
                 Changed=true;
                 try{Batch(new[]{"hf mf wrbl --blk "+block+(reset?" -a":" -b")+" -k "+Key(old,sector,!reset)+" -d "+value});}
                 catch(Failure){Log(stage+" uncertain, checking");}
@@ -180,9 +228,7 @@ partial class Reader {
                         Log(stage+" confirmed");return;
                     }
                 }catch(Failure){Log(stage+" not confirmed");}
-                // Never retry unless the original authenticated state can still be read.
-                var prior=Trailer(sector,old,!reset);
-                if(Hex(prior,6,4)!=before || (reset && Hex(prior,10,6)!=Key(old,sector,true)))break;
+                // Never submit a second write, even if the previous state is still readable.
             }
             throw new Failure("Unresolved sector "+sector+". Recovery required.");
         }
@@ -200,17 +246,8 @@ partial class Reader {
         }
         public void Reset(List<Profile> catalog,string root,Func<Plan,bool> confirm){
             var plan=new Plan{Port=port,Reuse=true,Reset=true,Id=Guid.NewGuid().ToString("N")};
-            report("Inspecting CUID…");
-            originalUid=plan.Uid=Identify(Call(Step.Identify));
-            var current=Derive(plan.Uid);
-            bool detected=CheckTarget(plan.Uid,true,current);
-            var original=Snapshot(current,plan.Uid);
-            using(var old=new SpoolRead(port,(byte[])original.Clone(),(byte[])current.Clone(),plan.Uid,catalog))
-                plan.Previous=old.Profile;
-            if(!detected){
-                plan.PriorWrite=PriorVerifiedWrite(History(root,catalog,original,current),plan.Uid);
-            }
-            Authenticate(current,"87878769",true);
+            byte[] current;bool detected;
+            var original=InspectTarget(plan,catalog,root,out current,out detected);
             token.ThrowIfCancellationRequested();
             if(!confirm(plan)||!plan.PhysicalMatch)throw new OperationCanceledException();
             token.ThrowIfCancellationRequested();
@@ -218,7 +255,7 @@ partial class Reader {
             if(CheckTarget(plan.Uid,true,current)!=detected)throw new Failure("Capability changed. Nothing written.");
             var fresh=Snapshot(current,plan.Uid);
             if(!Same(original,fresh))throw new Failure("Target changed after confirmation.");
-            if(!detected && PriorVerifiedWrite(History(root,catalog,fresh,current),plan.Uid).Chain!=plan.PriorWrite.Chain)
+            if(!detected && ReuseEvidence(root,catalog,fresh,current,plan.Uid).Chain!=plan.PriorWrite.Chain)
                 throw new Failure("History changed. Nothing written.");
             Authenticate(current,"87878769",true);
             var blank=new byte[1024];
@@ -231,6 +268,7 @@ partial class Reader {
                 Array.Copy(defaults,0,blank,pos+10,6);
             }
             Blank(blank);
+            report("Saving recovery copy…");
             Backup(root,plan,original,current,blank,defaults);
             Log("Reset pending");
             PrepareSectors(plan,current);
@@ -274,7 +312,9 @@ partial class Reader {
                 using(var scan=library.Open(selected.UID,catalog)){data=scan.CopyData();keys=scan.CopyKeys();}
                 if(!keys.SequenceEqual(Derive(selected.UID)))throw new Failure("Local backup does not match the expected spool keys.");
             }else{
+                report("Loading public scan…");
                 data=Catalog.WriteSource(selected);
+                report("Validating source…");
                 keys=Derive(selected.UID);
             }
             Header(data,selected.UID);
@@ -285,17 +325,8 @@ partial class Reader {
                     throw new Failure("Scan differs from the selected profile. Refresh and inspect it.");
                 plan.Source.Color=selected.Color;plan.Source.Material=selected.Material;
             }
-            report("Inspecting target…");
-            originalUid=plan.Uid=Identify(Call(Step.Identify));
-            if(reuse && plan.Uid==selected.UID)throw new Failure("Source and target already have the same UID. Refusing to overwrite.");
-            byte[] current=reuse?Derive(plan.Uid):Defaults();
-            bool detected=CheckTarget(plan.Uid,reuse,current);
-            var original=Snapshot(current,plan.Uid);
-            if(reuse){
-                using(var old=new SpoolRead(port,(byte[])original.Clone(),(byte[])current.Clone(),plan.Uid,catalog))plan.Previous=old.Profile;
-            }else Blank(original);
-            if(!detected)plan.PriorWrite=PriorVerifiedWrite(History(root,catalog,original,current),plan.Uid);
-            Authenticate(current,reuse?"87878769":"FF078069",reuse);
+            byte[] current;bool detected;
+            var original=InspectTarget(plan,catalog,root,out current,out detected);
             token.ThrowIfCancellationRequested();
             if(!confirm(plan) || (!detected && !plan.PhysicalMatch))throw new OperationCanceledException();
             token.ThrowIfCancellationRequested();
@@ -304,10 +335,11 @@ partial class Reader {
             var fresh=Snapshot(current,plan.Uid);
             if(!Same(original,fresh))throw new Failure("Target changed after confirmation.");
             if(!detected){
-                var prior=PriorVerifiedWrite(History(root,catalog,fresh,current),plan.Uid);
+                var prior=ReuseEvidence(root,catalog,fresh,current,plan.Uid);
                 if(prior.Chain!=plan.PriorWrite.Chain)throw new Failure("History changed. Nothing written.");
                 Authenticate(current,"87878769",true);
             }
+            report("Saving recovery copy…");
             Backup(root,plan,original,current,data,keys);
             File.WriteAllBytes(PathFor("source.bin"),data);
             File.WriteAllBytes(PathFor("source-key.bin"),keys);

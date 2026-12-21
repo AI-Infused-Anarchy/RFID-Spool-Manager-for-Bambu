@@ -1,4 +1,4 @@
-﻿// Copyright (C) 2026 AI Infused Anarchy
+// Copyright (C) 2026 AI Infused Anarchy
 // SPDX-License-Identifier: GPL-3.0-only
 using System;
 using System.IO;
@@ -117,7 +117,8 @@ partial class MainApp {
             Filter(true);
             Find<Expander>("Advanced").IsExpanded=true;
             Status("Loaded public tag metadata for "+p.UID+" • Available offline");
-        }catch{Status("Could not validate this public scan. Check connectivity or scan format.");}
+        }catch(Catalog.DownloadFailure ex){Status(ex.Message);}
+        catch{Status("Could not validate this public scan. Check connectivity or scan format.");}
         finally{button.IsEnabled=true;Find<Button>("Sync").IsEnabled=true;Find<Button>("ReadTag").IsEnabled=readerJob==null;}
     }
     async void Sync(object sender,RoutedEventArgs ev){
@@ -141,14 +142,15 @@ partial class MainApp {
                 Filter();
                 Find<Expander>("Advanced").IsExpanded=expanded;
             },()=>cancelSync,true);
-            Status((cancelSync?"Sync stopped    ·    ":"")+Swatches.Summary(remote));
-        }catch{Status("Sync incomplete. Check connectivity and local storage.");}
+            Status((cancelSync?"Sync stopped    ·    ":"")+Swatches.Summary(remote)+swatches.DownloadSummary);
+        }catch(Catalog.DownloadFailure ex){Status("Sync incomplete. "+ex.Message);}
+        catch{Status("Sync incomplete. Check connectivity and local storage.");}
         finally{syncing=false;Find<Button>("ReadTag").IsEnabled=readerJob==null;button.Content="Sync GitHub";button.IsEnabled=true;Find<Button>("LoadScan").IsEnabled=true;}
     }
     Window Review(Profile p,SpoolRead read=null,string history=null){
         bool live=read!=null;
         bool duplicate=live && localLibrary.Contains(p.UID);
-        var dialog=new Window{Owner=window.IsVisible?window:null,Title=live?"Review scanned spool":"Review local backup",Width=510,Height=Math.Min(780,SystemParameters.WorkArea.Height-50),
+        var dialog=new Window{Owner=window.IsVisible?window:null,Title=live?"Bambu spool read successfully — Review scan":"Review local backup",Width=510,Height=Math.Min(780,SystemParameters.WorkArea.Height-50),
             WindowStartupLocation=WindowStartupLocation.CenterOwner,MinWidth=390,MinHeight=380};
         var body=new DockPanel{Margin=new Thickness(22)};
         var footer=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
@@ -193,14 +195,20 @@ partial class MainApp {
         query.Text=p.UID;
         scans.SelectedItem=p;
     }
+    const string ScanBuild="Windows Beta 14";
+    static string AppVersion {get{return System.Diagnostics.FileVersionInfo.GetVersionInfo(System.Reflection.Assembly.GetExecutingAssembly().Location).ProductVersion;}}
     void ScanError(string message){
-        Find<TextBlock>("ReaderState").Text="Scan stopped";
+        string title=message.StartsWith("No tag detected",StringComparison.Ordinal)?"No tag detected":
+            message.StartsWith("Unstable tag communication",StringComparison.Ordinal)?"Unstable tag communication":
+            message.StartsWith("Unsupported tag",StringComparison.Ordinal)?"Unsupported tag":"Scan stopped";
+        var state=Find<TextBlock>("ReaderState");
+        state.Text=title;
+        state.ToolTip=message;
         Status(message);
-        MessageBox.Show(window,message,"Read Tag — scan stopped",MessageBoxButton.OK,MessageBoxImage.Warning);
+        MessageBox.Show(window,message,ScanBuild+" — "+title,MessageBoxButton.OK,MessageBoxImage.Warning);
     }
     async void ReadTag(object sender,RoutedEventArgs ev){
         if(readerJob!=null){readerJob.Cancel();return;}
-        if(MessageBox.Show(window,"Place one Bambu spool tag or blank Gen 2 CUID flat against the reader. Keep it still until the check finishes.\n\nThis reads the spool without writing to it. You choose whether to save after review.","Read Tag",MessageBoxButton.OKCancel,MessageBoxImage.Information)!=MessageBoxResult.OK)return;
         var button=Find<Button>("ReadTag");
         var state=Find<TextBlock>("ReaderState");
         var job=new System.Threading.CancellationTokenSource();
@@ -217,8 +225,10 @@ partial class MainApp {
         try{
             using(var read=await Task.Run(()=>Reader.Scan(job.Token,snapshot,progress))){
                 job.Token.ThrowIfCancellationRequested();
-                state.Text=read.Port+"  ·  Scan complete";
-                string history=HistoryMessage(read,snapshot);
+                state.Text=read.Port+"  ·  Spool read";
+                state.Text="Comparing local and imported history…";
+                string history=await Task.Run(()=>HistoryMessage(read,snapshot));
+                job.Token.ThrowIfCancellationRequested();
                 if(Review(read.Profile,read,history).ShowDialog()==true){
                     SelectLocal(read.Profile);
                     Status("Saved to your encrypted local library. USB port released.");
@@ -244,6 +254,9 @@ partial class MainApp {
     }
     System.Threading.CancellationTokenSource readerJob;
     async void CheckReader(object sender,RoutedEventArgs ev){
+        await RunReaderCheck();
+    }
+    async System.Threading.Tasks.Task RunReaderCheck(){
         if(readerJob!=null){readerJob.Cancel();return;}
         var button=Find<Button>("ConnectReader");
         var state=Find<TextBlock>("ReaderState");
@@ -254,18 +267,22 @@ partial class MainApp {
         state.ToolTip=null;
         state.Text="Checking USB…";
         try{
-            string port=await Task.Run(()=>Reader.Connect(job.Token));
-            state.Text="●  "+port+" verified at "+DateTime.Now.ToString("HH:mm:ss");
-            state.ToolTip="PM3 GENERIC · AT91SAM7S512 Rev B\nClient, bootrom and OS    "+Reader.Version+"\nRead-only check complete. Port released.";
-            Status("Proxmark3   /   "+port+"   ·   Client and firmware match   ·   USB port released");
+            string identity=await Task.Run(()=>Reader.Connect(job.Token));
+            state.Text="●  Verified";
+            state.ToolTip=identity+" · PM3 GENERIC\nClient, bootrom and OS    "+Reader.Version+"\nRead-only check complete. Port released.";
+            Status("Proxmark3   /   "+identity+"   ·   Client and firmware match   ·   USB port released");
         }catch(OperationCanceledException){state.Text="Check canceled";}
-        catch(Reader.Failure ex){state.Text="Reader unverified";Status(ex.Message);}
+        catch(Reader.Failure ex){state.Text="Check failed";state.ToolTip=ex.Message;Status(ex.Message);}
         catch{state.Text="Reader unavailable";Status("Check Windows USB access and the installed Iceman client.");}
-        finally{Find<Button>("ReadTag").IsEnabled=!syncing;button.Content="Check reader";readerJob=null;job.Dispose();}
+        finally{
+            lastReaderCheck=DateTime.Now.ToString("g")+"   •   "+state.Text+"\n"+(state.ToolTip??"USB connection not verified.");
+            Find<Button>("ReadTag").IsEnabled=!syncing;button.Content="Check reader";readerJob=null;job.Dispose();
+        }
     }
     void Start(bool test){
         using(var stream=typeof(MainApp).Assembly.GetManifestResourceStream("Main.xaml"))
             window=(Window)XamlReader.Load(stream);
+        window.Title+="  •  "+ScanBuild;
         using(var icon=typeof(MainApp).Assembly.GetManifestResourceStream("spool.ico")){
             var images=new System.Windows.Media.Imaging.IconBitmapDecoder(icon,System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
             window.Icon=images.Frames.Last();
@@ -277,6 +294,7 @@ partial class MainApp {
         Find<Button>("Coffee").Click+=SupportProject;
         Find<Button>("AboutApp").Click+=AboutProject;
         Find<Button>("History").Click+=ShowHistory;
+        Find<Button>("TransferData").Click+=ShowTransfer;
         Find<Button>("SetupReader").Click+=SetupReader;
         localOnly=Find<CheckBox>("LocalOnly");
         localOnly.Click+=delegate{query.Clear();materials.SelectedIndex=colors.SelectedIndex=0;onlyStars.IsChecked=false;Filter();};
@@ -284,6 +302,7 @@ partial class MainApp {
         window.Closing+=delegate(object sender,System.ComponentModel.CancelEventArgs e){
             if(readerJob!=null){e.Cancel=true;if(programming){Status("Wait for write verification before closing.");return;}readerJob.Cancel();Status("Canceling reader check. Close again after it stops.");}
         };
+        if(!test)window.Closing+=BackupOnClose;
         rows=Find<ListBox>("Rows"); query=Find<TextBox>("Query");
         materials=Find<ComboBox>("Materials"); colors=Find<ComboBox>("Colors");
         scans=Find<ComboBox>("Scans"); onlyStars=Find<CheckBox>("OnlyStars");
@@ -322,6 +341,8 @@ partial class MainApp {
             Find<Button>("Coffee").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(opened=="https://buymeacoffee.com/ai_infused_anarchy");
             TestWriteWindow();
+            TestDiagnostics();
+            TestTransfer();
             var previewItem=new Profile("PLA Wood","Black Walnut","DEAD0002","GFA16 A16-K0","#4F3F24","Local"){Tag=TagFields.Decode(new byte[1024])};
             var review=Review(previewItem);
             Check(review.Content is DockPanel && review.Title=="Review local backup");
@@ -386,7 +407,7 @@ partial class MainApp {
                 Reader.TestScan(dir,b,scan=>{
                     var app=new MainApp{window=new Window(),localLibrary=new Library(dir)};
                     var dialog=app.Review(scan.Profile,scan);
-                    Check(dialog.Title=="Review scanned spool" && !app.localLibrary.Contains(scan.Profile.UID));
+                    Check(dialog.Title=="Bambu spool read successfully — Review scan" && !app.localLibrary.Contains(scan.Profile.UID));
                     dialog.Close();
                 });
                 var path=Path.Combine(dir,"hf-mf-11000000-dump.bin");

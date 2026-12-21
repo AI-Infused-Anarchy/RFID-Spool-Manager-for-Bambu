@@ -1,4 +1,4 @@
-﻿// Copyright (C) 2026 AI Infused Anarchy
+// Copyright (C) 2026 AI Infused Anarchy
 // SPDX-License-Identifier: GPL-3.0-only
 using System;
 using System.IO;
@@ -10,6 +10,47 @@ using System.Threading;
 using System.Threading.Tasks;
 
 partial class MainApp {
+    static string StopReason(Exception ex,string stage,bool confirmed){
+        string reason=ex is Catalog.DownloadFailure?"Public scan download failed. "+ex.Message:
+            ex is Reader.Failure?ex.Message:
+            ex is InvalidDataException?"Unsupported or inconsistent spool data.":
+            ex is UnauthorizedAccessException?"Windows denied file access.":
+            ex is IOException?"File operation failed. Check storage space and folder access.":
+            "Could not complete source, reader or storage checks.";
+        return stage+"\n\n"+reason+"\n\n"+(confirmed?
+            "Confirmation was accepted. Completion is unverified. Keep the tag separate and preserve any recovery files.":
+            "Stopped before confirmation. This attempt did not write to the tag.");
+    }
+#if !PORTABLE
+    void TestDiagnostics(){
+        var panel=ReaderPanel(true);
+        panel.Measure(new Size(590,560));
+        panel.Arrange(new Rect(0,0,590,560));
+        Check(panel.Content is DockPanel && panel.Title=="Reader setup");
+        panel.Close();
+        foreach(int code in new[]{403,404,429,503,302}){
+            var failure=new Catalog.DownloadFailure(Catalog.NetworkReason(System.Net.WebExceptionStatus.ProtocolError,code),code);
+            string report=StopReason(failure,"Public source",false);
+            Check(report.Contains("HTTP "+code)&&report.Contains("did not write")&&failure.Code==code);
+        }
+        Check(Catalog.NetworkReason(System.Net.WebExceptionStatus.Timeout,0).Contains("timed out"));
+        Check(Catalog.NetworkReason(System.Net.WebExceptionStatus.NameResolutionFailure,0).Contains("DNS"));
+        Check(Catalog.NetworkReason(System.Net.WebExceptionStatus.TrustFailure,0).Contains("Certificate"));
+        Check(StopReason(new IOException("private"),"Verification",true).Contains("unverified"));
+        Check(!StopReason(new IOException("private"),"Verification",true).Contains("private"));
+    }
+#endif
+    internal static string VerifiedReport(string uid,bool reuse){
+        return "Programming verified   /   UID "+uid+" matched\n"+
+            "64 blocks (1,024 bytes) read back\n"+
+            "Data and Block 0 matched. Key bytes excluded.\n"+
+            "Authentication passed in all 16 sectors.\n"+
+            "Stored access settings matched in all 16 sectors.\n\n"+
+            "Block 0 write protection   /   Untested\n"+
+            "Reprogramming   /   "+(reuse?"This rewrite passed. Future reuse unknown.":"Untested on this blank tag.")+"\n"+
+            "AMS 1 / AMS 2   /   Recognition unknown\n\n"+
+            "Some tags can become unreadable in an AMS. Reset cannot repair Block 0. If testing, use Read Tag afterward and check the history match for this write.";
+    }
     static TextBlock Copy(string text,double size=14){
         return new TextBlock{Text=text,FontSize=size,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,6),LineHeight=size+6};
     }
@@ -70,10 +111,10 @@ partial class MainApp {
             content.Children.Add(advanced);
             content.Children.Add(Copy((target.Reuse?"Existing data will be replaced after resetting sector permissions and keys. ":"")+
                 "All 64 blocks, including UID, permissions and keys, will be programmed. Signature authenticity is unverified. Slicer settings are not written."));
-            content.Children.Add(Copy("A failed or interrupted write may leave this tag unusable. An encrypted recovery copy and sector journal will be saved before writing. If verification fails, isolate the tag and retain the recovery folder for manual review. Recovery is not guaranteed."));
+            content.Children.Add(Copy("Some AMS units can damage Block 0 on susceptible tags. Reset cannot repair it. A failed or interrupted write may leave this tag unusable. An encrypted recovery copy and sector journal will be saved before writing. If verification fails, isolate the tag and retain the recovery folder for manual review. Recovery is not guaranteed."));
             if(target.PriorWrite!=null){
-                content.Children.Add(Copy("Reader reports <n/a>. Data matches verified write #"+target.PriorWrite.Generation+" from "+target.PriorWrite.At.ToString("yyyy-MM-dd HH:mm")+". An original can have identical contents."));
-                physical.Content=Copy("I physically recognize this exact reusable CUID from that write. It is not a genuine spool tag.");
+                content.Children.Add(Copy(EvidenceLabel(target.PriorWrite)));
+                physical.Content=Copy((target.PriorWrite.UsesImport?"I restored my own trusted backup. ":"")+"I physically recognize this exact reusable CUID from that write. It is not a genuine spool tag.");
                 content.Children.Add(physical);
             }
             content.Children.Add(Copy("Type the CURRENT target UID "+target.Uid+" to confirm replacement."));
@@ -125,10 +166,11 @@ partial class MainApp {
         enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
         using(var file=File.Create("out/confirmation.png"))enc.Save(file);
         review.Close();
-        plan.PriorWrite=new Reader.Record{At=DateTime.Now};
+        plan.PriorWrite=new Reader.Record{At=DateTime.Now,UsesImport=true,Imported=true,Generation=2};
         var locked=WriteWindow(next,plan,out used);
         var body=(DockPanel)locked.Content;
         var fields=(StackPanel)((ScrollViewer)body.Children[1]).Content;
+        Check(fields.Children.OfType<TextBlock>().Any(t=>t.Text.Contains("Restored write #2")));
         fields.Children.OfType<TextBox>().Single().Text=plan.Uid;
         var checks=fields.Children.OfType<CheckBox>().ToArray();
         checks[1].IsChecked=true;
@@ -137,8 +179,12 @@ partial class MainApp {
         checks[0].IsChecked=true;
         Check(final.IsEnabled);
         locked.Close();
+        plan.ResetHistory="Imported · Data and permissions match";
         var resetDialog=ResetReview(plan);
         var resetFields=((StackPanel)((ScrollViewer)resetDialog.Content).Content).Children;
+        Check(resetFields.OfType<TextBlock>().Any(t=>t.Text.Contains("Restored write #2")));
+        Check(resetFields.OfType<TextBlock>().Any(t=>t.Text.Contains("Tag type unverified")));
+        Check(resetFields.OfType<TextBlock>().Any(t=>t.Text==plan.ResetHistory));
         var confirmReset=((StackPanel)resetFields.OfType<StackPanel>().Last()).Children.OfType<Button>().Last();
         resetFields.OfType<TextBox>().Single().Text="RESET "+plan.Uid;
         Check(!confirmReset.IsEnabled);
@@ -149,19 +195,34 @@ partial class MainApp {
         resetDialog.Close();
     }
 #endif
+    static string EvidenceLabel(Reader.Record record){
+        var origin=record.Imported?"Restored write":record.UsesImport?"Local write with restored history":"Local write";
+        return origin+" #"+record.Generation+"   ·   "+record.At.ToString("yyyy-MM-dd HH:mm")+
+            "\nThe reader reported <n/a>. The data matches, but a genuine tag can have identical data."+
+            (record.UsesImport?" Only proceed if this is your own trusted backup and you can distinguish this chip by its physical marking or continuous possession.":"");
+    }
     Window ResetReview(Reader.Plan plan){
         var dialog=new Window{Owner=window.IsVisible?window:null,Title="Confirm tag reset",Width=570,Height=Math.Min(730,SystemParameters.WorkArea.Height-40),WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=Brushes.WhiteSmoke};
         var panel=new StackPanel{Margin=new Thickness(22)};
         panel.Children.Add(Copy("Reset this reusable CUID?",23));
         panel.Children.Add(Card("Current spool   /   "+plan.Port,Describe(plan.Previous),plan.Previous.Hex));
-        panel.Children.Add(Copy(plan.PriorWrite==null?"Reader detected Gen 2 / CUID.":"Reader reports <n/a>. Verified history match #"+plan.PriorWrite.Generation+". An original can have the same data."));
-        panel.Children.Add(Copy("Clear all spool data and restore default sector permissions and keys. Keep the current UID and manufacturer block. This does not recover a lost factory UID."));
+        if(plan.PriorWrite==null)panel.Children.Add(Copy("Reader detected Gen 2 / CUID."));
+        else{
+            var warning=Copy("Warning — Tag type unverified",19);
+            warning.Foreground=Brushes.DarkRed;
+            warning.FontWeight=FontWeights.SemiBold;
+            panel.Children.Add(warning);
+            panel.Children.Add(Copy("Never reset a genuine Bambu tag. This could permanently erase it. Cancel if you cannot physically identify your expendable chip."));
+            panel.Children.Add(Copy(EvidenceLabel(plan.PriorWrite)));
+            panel.Children.Add(Copy(plan.ResetHistory,13));
+        }
+        panel.Children.Add(Copy("Clear all spool data and restore default sector permissions and keys. Keep the current UID and manufacturer block. Reset preserves Block 0 and cannot repair damage to it or restore a lost factory UID."));
         panel.Children.Add(Copy("An encrypted recovery copy will be saved first. Interruption can leave the tag unusable. If the reset fails, isolate it and keep the recovery files. Do not retry automatically."));
         var phrase="RESET "+plan.Uid;
         panel.Children.Add(Copy("Type "+phrase+" to confirm."));
         var typed=new TextBox{Padding=new Thickness(8),MaxLength=phrase.Length,CharacterCasing=CharacterCasing.Upper};
         panel.Children.Add(typed);
-        var ack=new CheckBox{Content=Copy("I recognize this exact expendable CUID, have removed all original tags and accept the recovery plan.")};
+        var ack=new CheckBox{Content=Copy((plan.PriorWrite!=null && plan.PriorWrite.UsesImport?"I restored my own trusted backup. ":"")+"I recognize this exact expendable CUID, have removed all original tags and accept the recovery plan.")};
         panel.Children.Add(ack);
         var bar=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
         var cancel=Choice("Cancel",false);cancel.IsCancel=true;
@@ -198,6 +259,8 @@ partial class MainApp {
         var shell=(UIElement)window.Content;
         shell.IsEnabled=false;
         bool confirmed=false;
+
+        state.Text="Checking reader…";
         state.ToolTip=null;
         try{
             await Task.Run(()=>Reader.ProgramSpool(source,localLibrary,snapshot,reuse,root,job.Token,
@@ -217,12 +280,13 @@ partial class MainApp {
             }
             state.Text="Write verified";
             Status("Readback verified for "+source.Material+" / "+source.Color+"   ·   "+source.UID);
-            MessageBox.Show(window,"The target UID, data, permissions and sector authentication passed readback.\n\nRecovery files\n"+recovery,"Write verified");
-        }catch(OperationCanceledException){state.Text="Canceled";Status("Write canceled before programming.");}
+            MessageBox.Show(window,VerifiedReport(source.UID,reuse)+"\n\nRecovery files\n"+recovery,"RFID compatibility report");
+        }
         catch(Exception ex){
+            if(ex is OperationCanceledException && !confirmed){state.Text="Canceled";Status("Canceled before programming.");return;}
+            string message=StopReason(ex,state.Text,confirmed);
             state.Text=reset?"Reset stopped":"Write stopped";
-            string message=ex is Reader.Failure?ex.Message:ex is System.Net.WebException?"Could not retrieve the pinned public source.":ex is InvalidDataException?"Unsupported or inconsistent spool data.":"Could not complete source, reader or storage checks.";
-            Status(message);
+            Status(message.Replace("\n\n","   •   "));
             if(confirmed && Directory.Exists(recovery))message+="\n\nRecovery files\n"+recovery;
             MessageBox.Show(window,message,reset?"Reset Tag":"Write Tag",MessageBoxButton.OK,MessageBoxImage.Warning);
         }finally{programming=false;readerJob=null;job.Dispose();shell.IsEnabled=true;}

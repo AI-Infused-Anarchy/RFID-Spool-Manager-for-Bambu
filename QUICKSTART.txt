@@ -1,4 +1,4 @@
-RFID SPOOL MANAGER FOR BAMBU   /   0.1.0 beta 8
+RFID SPOOL MANAGER FOR BAMBU   /   0.1.0-beta.14
 Windows 11 x64   |   Portable application
 Copyright (C) 2026 AI Infused Anarchy. GPL-3.0-only. No warranty.
 See LICENSE and the included source ZIP. Read CODE_SIGNING.md and PRIVACY.md.
@@ -17,7 +17,7 @@ GET STARTED
    is needed. The catalog works without the reader.
 
 HARDWARE REQUIREMENTS
-Tested on one Proxmark3 Easy V5.0, PM3 GENERIC, AT91SAM7S512 Rev B.
+Earlier previews were tested on one Proxmark3 Easy V5.0, PM3 GENERIC, AT91SAM7S512 Rev B.
 The app checks the exact Windows client binary and matching device build.
 Other client versions, builds or firmware may be refused.
 Iceman v4.21611-636-gda509461b-suspect
@@ -27,12 +27,12 @@ The hash identifies the tested file. It cannot establish trust in the
 distribution or its DLLs. No firmware or updater is included.
 
 PERSONAL SPOOL TAGS ONLY
-Read Tag opens a review before you save. Import backup is session-only.
+Read Tag opens a review before you save. Import scan is session-only.
 Write Tag is for your own expendable Gen 2 CUID tags. Remove original
 tags before inspection. Confirm the physical chip and selected profile.
 Do not move it or unplug the reader during the operation. If verification
 fails, isolate the tag and preserve the recovery folder. No automatic
-rollback is provided. Reuse may require prior verified history on this PC.
+rollback is provided. Reuse may require a complete history from this PC or your own trusted backup. Physically identify the reusable chip independently.
 A saved local record supports offline writing. A GitHub source requires
 network access to validate the selected record. A successful readback
 does not validate print settings or compatibility with actual filament.
@@ -55,7 +55,14 @@ e80c5de18619d4a242c687fe2684c53fe4501ed9.
 This independent beta does not include Iceman, firmware or scan archives.
 
 
-Reset Tag (beta 8)
+BACKUP AND RESTORE
+
+Open Backup & Restore to save a password-protected .bsmbackup file. Keep
+it and the password separately. Restore merges records from a trusted
+backup, leaving existing records intact. Sync the public catalog separately.
+Read the README before moving your library to another PC.
+
+RESET TAG
 
 Use Write Tag directly to change profiles. To clear an eligible programmed Gen 2 CUID instead, remove genuine spools, place only the expendable CUID on the reader, select Reset Tag, and review the physical target before confirming. Reset clears spool data and restores default sector settings. It preserves the current UID and manufacturer block. It cannot recover the original factory UID.
 

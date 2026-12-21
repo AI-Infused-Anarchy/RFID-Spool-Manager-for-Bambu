@@ -85,7 +85,10 @@ class Swatches {
         int dated=items.Count(p=>p.PublicPath!=null && p.Tag!=null && p.Tag.Produced.HasValue);
         return n+" of "+groups.Count+" profiles    ·    "+dated+" of "+items.Count(p=>p.PublicPath!=null)+" dated scans    ·    Newest known first";
     }
+    public string DownloadSummary {get;private set;}
     public async Task Fill(List<Profile> items,Action<string> progress,Func<bool> stop,bool allDates=false){
+        int failed=0;
+        DownloadSummary="";
         var missing=items.Where(p=>p.PublicPath!=null && (p.Example==null||!p.Example.Tag.Extended)).GroupBy(p=>p.ProfileKey).Select(g=>g.Take(4).ToList()).ToList();
         if(allDates)missing=items.Where(p=>p.PublicPath!=null && (p.Tag==null||!p.Tag.Extended)).Select(p=>new List<Profile>{p}).ToList();
         for(int i=0;i<missing.Count && !stop();i+=4){
@@ -97,10 +100,9 @@ class Swatches {
                         var data=await Task.Run(()=>Catalog.PublicMetadata(p));
                         lock(saved){Remember(p,data);}
                         return;
-                    }catch(System.Net.WebException e){
-                        var response=e.Response as System.Net.HttpWebResponse;
-                        if(response==null || response.StatusCode!=System.Net.HttpStatusCode.NotFound)return;
-                        response.Dispose();
+                    }catch(Catalog.DownloadFailure e){
+                        lock(saved){DownloadSummary="   •   "+(++failed)+" failed downloads. Last error: "+e.Message;}
+                        if(e.Code!=404)return;
                     }
                     catch(InvalidDataException){}
                     catch(ArgumentException){}

@@ -5,6 +5,8 @@
 *.log
 *.cache
 *.spool
+*.bsmbackup
+*.bsmbackup.*.tmp
 *.pfx
 *.pem
 *.zip

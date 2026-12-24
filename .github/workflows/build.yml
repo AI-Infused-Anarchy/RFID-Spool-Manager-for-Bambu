@@ -20,3 +20,46 @@ jobs:
             out/RFIDSpoolManagerForBambu-*.zip
             out/RFIDSpoolManagerForBambu-*.sha256
           if-no-files-found: error
+
+  release:
+    needs: test-and-package
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-mac-preview.') && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: unsigned-windows-x64
+      - name: Verify and publish Windows release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]; then
+            echo "::error::Expected a version tag such as v1.0.0 or v1.0.0-beta.1"
+            exit 1
+          fi
+
+          base="RFIDSpoolManagerForBambu-${tag#v}"
+          app="$base-win-x64.zip"
+          source="$base-source.zip"
+          if [[ ! -f "$app" || ! -f "$source" ]]; then
+            echo "::error::The tag must match AssemblyInformationalVersion in Setup.cs with a v prefix."
+            exit 1
+          fi
+          # PowerShell writes CRLF on Windows. Normalize before checking on Linux.
+          sed -i 's/\r$//' "$app.sha256" "$source.sha256"
+          sha256sum --check "$app.sha256" "$source.sha256"
+
+          flags=()
+          if [[ "$tag" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$tag" --verify-tag "${flags[@]}" \
+            --title "RFID Spool Manager for Bambu $tag (Windows x64)" \
+            --notes "Download **$app**, extract the entire ZIP, and run **RFIDSpoolManagerForBambu.exe**. This build is unsigned. Keep Windows protections enabled. See QUICKSTART.txt for reader setup." \
+            "$app" "$app.sha256" "$source" "$source.sha256"

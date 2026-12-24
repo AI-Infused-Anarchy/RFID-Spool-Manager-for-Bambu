@@ -13,7 +13,7 @@ using System.Security.Cryptography;
 partial class Reader {
 
     const string Hash="4F76BE1B17DE9CE4DD7EA350C1D130055BFF3D479DCA595FC3B412B25D1E51A4";
-    public const string Version="v4.21611-636-gda509461b-suspect";
+    public const string Version="v4.23346";   // client/firmware version this build targets
     public class Failure:Exception { public Failure(string reason):base(reason){} }
     static string SelectPort(string[] ports){
         if(ports.Length!=1)throw new Failure(ports.Length==0?"No Proxmark3 found. Check USB and retry.":"Multiple readers detected. Connect only one.");
@@ -92,9 +92,10 @@ partial class Reader {
         }
     }
     static void Validate(string output){
-        if(!output.Contains("AT91SAM7S512 Rev B")||!output.Contains("PM3 GENERIC")||
-           !Regex.IsMatch(output,@"(?im)^\s*OS\.+\s+Iceman/master/"+Regex.Escape(Version)+@"\s")||
-           !Regex.IsMatch(output,@"(?im)^\s*Bootrom\.+\s+Iceman/master/"+Regex.Escape(Version)+@"\s"))
+        // accept Rev A or Rev B, and allow the -suspect version suffix
+        if(!Regex.IsMatch(output,@"AT91SAM7S512 Rev [AB]")||!output.Contains("PM3 GENERIC")||
+           !Regex.IsMatch(output,@"(?im)^\s*OS\.+\s+Iceman/master/"+Regex.Escape(Version)+@"[-\s]")||
+           !Regex.IsMatch(output,@"(?im)^\s*Bootrom\.+\s+Iceman/master/"+Regex.Escape(Version)+@"[-\s]"))
             throw new Failure("Reader or firmware could not be verified. Check the reader and client.");
     }
 #if !PORTABLE

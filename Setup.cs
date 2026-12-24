@@ -45,10 +45,11 @@ partial class Reader {
             throw new Failure("Open Reader setup and select proxmark3.exe in its full client folder, including libs.");
         if((File.GetAttributes(exe)&FileAttributes.ReparsePoint)!=0)
             throw new Failure("Select the actual client executable.");
-        using(var sha=SHA256.Create())
+        // Accept any self-built Iceman client; only require a Windows executable.
         using(var input=File.OpenRead(exe)){
-            if(input.Length!=7323963 || BitConverter.ToString(sha.ComputeHash(input)).Replace("-","")!=Hash)
-                throw new Failure("Unsupported client. This beta requires the tested Windows Iceman build "+Version+". No changes were made.");
+            var mz=new byte[2];
+            if(input.Read(mz,0,2)!=2||mz[0]!=(byte)'M'||mz[1]!=(byte)'Z')
+                throw new Failure("Selected file is not a Windows executable.");
         }
         return exe;
     }
